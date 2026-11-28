@@ -2,7 +2,7 @@
 import { useCsvExport, ExportStatus, ExportButton, OPS_ROLES, FINANCE_ROLES } from '@/lib/use-csv-export'
 import React, { useState, useEffect, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Car, Tag, Layers, FileText, CheckCircle, XCircle, AlertTriangle } from 'lucide-react'
+import { Car, Tag, Layers, FileText, CheckCircle, XCircle, AlertTriangle, Download, Loader2 } from 'lucide-react'
 import StatusPill from '@/components/ui/StatusPill'
 import StatCard from '@/components/ui/StatCard'
 import Toggle from '@/components/ui/Toggle'
@@ -593,6 +593,153 @@ function BrandsTab() {
 // FLEET TAB
 // ══════════════════════════════════════════════════════════════════════════════
 
+// ─── Fleet report download ────────────────────────────────────────────────────
+
+const EXPIRY_CHOICES = [
+  { key: 'any', label: 'Any' },
+  { key: 'expired', label: 'Already expired' },
+  { key: '30', label: 'Within 30 days' },
+  { key: '90', label: 'Within 90 days' },
+  { key: 'custom', label: 'Pick a date' },
+] as const
+type ExpiryChoice = typeof EXPIRY_CHOICES[number]['key']
+
+/** Local calendar day, YYYY-MM-DD, `offset` days from today. */
+function dayFromToday(offset: number) {
+  const d = new Date(); d.setDate(d.getDate() + offset)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const longDay = (ymd: string) => new Date(`${ymd}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+
+const REPORT_CONTENTS = [
+  ['Cab and driver', 'Cab number, vehicle type, city, driver name and phone'],
+  ['Expiry dates', 'RC, insurance, permit, fitness, PUC, driving licence'],
+  ['Key dates', 'Cab added, driver joined, approved, last ride'],
+] as const
+
+const fieldCls = 'w-full border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none focus:ring-2 focus:ring-primary/30'
+
+function FleetReportDialog({ open, onClose, exp, initialStatus }: {
+  open: boolean; onClose: () => void; exp: ReturnType<typeof useCsvExport>; initialStatus: string
+}) {
+  const [status, setStatus] = useState(initialStatus)
+  const [categoryId, setCategoryId] = useState('')
+  const [cityId, setCityId] = useState('')
+  const [search, setSearch] = useState('')
+  const [expiry, setExpiry] = useState<ExpiryChoice>('any')
+  const [customDay, setCustomDay] = useState('')
+  const [categories, setCategories] = useState<VehicleCategory[]>([])
+  const [cities, setCities] = useState<AdminCity[]>([])
+
+  useEffect(() => {
+    if (!open) return
+    setStatus(initialStatus)
+    if (!categories.length) vehicleCategoryApi.list().then(setCategories).catch(() => {})
+    if (!cities.length) cityApi.list().then(setCities).catch(() => {})
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const expiringBy = expiry === 'expired' ? dayFromToday(-1) : expiry === '30' ? dayFromToday(30) : expiry === '90' ? dayFromToday(90)
+    : expiry === 'custom' ? customDay : ''
+  const missingDay = expiry === 'custom' && !customDay
+
+  const run = () => void exp.run({
+    status: status || undefined, categoryId: categoryId || undefined, cityId: cityId || undefined,
+    search: search.trim() || undefined, expiringBy: expiringBy || undefined,
+  }, 'cab')
+
+  return (
+    <Dialog.Root open={open} onOpenChange={v => { if (!v) onClose() }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-text-primary/40 backdrop-blur-sm" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 bg-surface rounded-2xl shadow-hover w-[calc(100%-2rem)] max-w-[560px] max-h-[calc(100vh-2rem)] overflow-y-auto">
+          <div className="px-6 pt-6 pb-4 border-b border-border-light">
+            <Dialog.Title className="text-lg font-bold text-text-primary">Fleet report</Dialog.Title>
+            <Dialog.Description className="text-sm text-text-secondary mt-1">A spreadsheet with one row per cab. Narrow it down, or leave everything as is for the whole fleet.</Dialog.Description>
+          </div>
+
+          <div className="px-6 py-5 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="block text-xs font-semibold text-text-secondary mb-1.5">Vehicle type</span>
+                <select value={categoryId} onChange={e => setCategoryId(e.target.value)} className={fieldCls}>
+                  <option value="">All types</option>
+                  {categories.map(c => <option key={c.id} value={c.id}>{c.display_name}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold text-text-secondary mb-1.5">City</span>
+                <select value={cityId} onChange={e => setCityId(e.target.value)} className={fieldCls}>
+                  <option value="">All cities</option>
+                  {cities.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold text-text-secondary mb-1.5">Cab number or driver phone</span>
+                <input value={search} maxLength={40} onChange={e => setSearch(e.target.value)} placeholder="e.g. OD02AB or 98765" className={fieldCls} />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold text-text-secondary mb-1.5">Cab status</span>
+                <select value={status} onChange={e => setStatus(e.target.value)} className={fieldCls}>
+                  <option value="">All statuses</option>
+                  <option value="active">Active</option>
+                  <option value="pending">Pending</option>
+                  <option value="blacklisted">Blacklisted</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </label>
+            </div>
+
+            <fieldset>
+              <legend className="block text-xs font-semibold text-text-secondary mb-2">Documents expiring</legend>
+              <div className="flex flex-wrap gap-2" role="radiogroup">
+                {EXPIRY_CHOICES.map(c => (
+                  <button key={c.key} type="button" role="radio" aria-checked={expiry === c.key} onClick={() => setExpiry(c.key)}
+                    className={cn('px-3 py-1.5 text-sm rounded-full border transition-colors',
+                      expiry === c.key ? 'bg-primary text-white border-primary font-semibold' : 'border-border text-text-secondary hover:bg-surface-2')}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              {expiry === 'custom' && (
+                <input type="date" aria-label="Expiring on or before" value={customDay} onChange={e => setCustomDay(e.target.value)} className={cn(fieldCls, 'mt-3 sm:w-56')} />
+              )}
+              <p className="text-xs text-text-muted mt-2">
+                {expiry === 'any' ? 'Every cab, whatever its document dates.'
+                  : expiry === 'expired' ? 'Cabs with at least one document already past its date.'
+                  : missingDay ? 'Choose the last day to include.'
+                  : `Cabs with at least one document running out on or before ${longDay(expiringBy)}, already expired included.`}
+              </p>
+            </fieldset>
+
+            <div className="rounded-xl bg-surface-2 px-4 py-3">
+              <p className="text-xs font-semibold text-text-secondary mb-2">What the file contains</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+                {REPORT_CONTENTS.map(([k, v]) => (
+                  <React.Fragment key={k}>
+                    <dt className="font-medium text-text-primary">{k}</dt>
+                    <dd className="text-text-secondary">{v}</dd>
+                  </React.Fragment>
+                ))}
+              </dl>
+            </div>
+
+            <ExportStatus result={exp.result} />
+          </div>
+
+          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-border-light">
+            <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-border rounded-xl hover:bg-surface-2">Close</button>
+            <button type="button" onClick={run} disabled={exp.exporting || missingDay}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-primary text-white rounded-xl hover:bg-primary-dark disabled:opacity-50 disabled:cursor-not-allowed">
+              {exp.exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              {exp.exporting ? 'Preparing…' : 'Download CSV'}
+            </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
 function FleetTab() {
   const [data, setData] = useState<FleetVehicle[]>([])
   const [loading, setLoading] = useState(true)
@@ -602,16 +749,7 @@ function FleetTab() {
   const [blacklistTarget, setBlacklistTarget] = useState<FleetVehicle | null>(null)
   const exp = useCsvExport('/api/v1/admin/vehicles/fleet/export.csv', OPS_ROLES)
   const [actionLoading, setActionLoading] = useState(false)
-  // Report filters: they shape the download only, not the table below.
-  const [report, setReport] = useState({ categoryId: '', cityId: '', search: '', expiringBy: '' })
-  const [categories, setCategories] = useState<VehicleCategory[]>([])
-  const [cities, setCities] = useState<AdminCity[]>([])
-  useEffect(() => {
-    if (!exp.allowed) return
-    vehicleCategoryApi.list().then(setCategories).catch(() => {})
-    cityApi.list().then(setCities).catch(() => {})
-  }, [exp.allowed])
-  const runReport = () => void exp.run({ status: statusFilter || undefined, ...Object.fromEntries(Object.entries(report).filter(([, v]) => v.trim())) }, 'vehicle')
+  const [reportOpen, setReportOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true); setError(false)
@@ -655,6 +793,12 @@ function FleetTab() {
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-base font-bold text-text-primary">Fleet</h2>
           <div className="flex items-center gap-2">
+          {exp.allowed && (
+            <button type="button" onClick={() => setReportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-text-secondary border border-border rounded-xl hover:bg-surface-2 transition-colors">
+              <Download size={14} /> Download report
+            </button>
+          )}
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
             className="border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none">
             <option value="">All Statuses</option>
@@ -665,38 +809,7 @@ function FleetTab() {
           </select>
           </div>
         </div>
-        {exp.allowed && (
-          <div className="mb-4 rounded-xl border border-border p-3 space-y-2">
-            <p className="text-sm font-semibold text-text-primary">Download fleet report</p>
-            <p className="text-xs text-text-muted">One row per cab: vehicle type, city, cab number, driver phone, document expiry dates (RC, insurance, permit, fitness, PUC, licence), and when the driver joined, was approved and last drove. Uses the status chosen above too.</p>
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="text-xs text-text-secondary">Vehicle type
-                <select value={report.categoryId} onChange={e => setReport(r => ({ ...r, categoryId: e.target.value }))}
-                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none">
-                  <option value="">All types</option>
-                  {categories.map(c => <option key={c.id} value={c.id}>{c.display_name}</option>)}
-                </select>
-              </label>
-              <label className="text-xs text-text-secondary">City
-                <select value={report.cityId} onChange={e => setReport(r => ({ ...r, cityId: e.target.value }))}
-                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none">
-                  <option value="">All cities</option>
-                  {cities.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </label>
-              <label className="text-xs text-text-secondary">Cab number or driver phone
-                <input value={report.search} maxLength={40} onChange={e => setReport(r => ({ ...r, search: e.target.value }))} placeholder="OD02 or 98765"
-                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none" />
-              </label>
-              <label className="text-xs text-text-secondary">A document expires by
-                <input type="date" value={report.expiringBy} onChange={e => setReport(r => ({ ...r, expiringBy: e.target.value }))}
-                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none" />
-              </label>
-              <ExportButton exporting={exp.exporting} onClick={runReport} />
-            </div>
-          </div>
-        )}
-        <ExportStatus result={exp.result} />
+        {exp.allowed && <FleetReportDialog open={reportOpen} onClose={() => setReportOpen(false)} exp={exp} initialStatus={statusFilter} />}
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead><tr>
