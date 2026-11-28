@@ -80,6 +80,38 @@ describe('admin CSV exports', () => {
     expect(res.text).toContain('ZZ09X7702')
   })
 
+  it('fleet report: city and expiry date columns, and the type / city / number / phone / expiring-by filters', async () => {
+    const vehicleId = (await pool.query<{ id: string }>('SELECT id FROM driver_vehicles WHERE driver_id = $1', [driverId])).rows[0]!.id
+    await pool.query(
+      `INSERT INTO driver_vehicle_documents (vehicle_id, doc_type, file_url, status, verified_valid_until)
+       VALUES ($1, 'insurance', 'x', 'approved', '2027-01-15'), ($1, 'permit', 'x', 'pending', '2026-12-01')`, [vehicleId])
+    try {
+      const res = await get('ops', '/vehicles/fleet/export.csv?search=zz09 x7702')
+      expect(res.status, res.text).toBe(200)
+      const [header, row] = body(res)
+      expect(header).toContain('Cab number,Vehicle type,Vehicle,Brand,City')
+      expect(header).toContain('Insurance valid till')
+      expect(header).toContain('Driver last ride (UTC)')
+      expect(body(res)).toHaveLength(2)
+      expect(row).toContain('2027-01-15') // approved insurance date
+      expect(row).not.toContain('2026-12-01') // a pending upload's date is not reported
+      expect(row).toContain('91 9800007702')
+
+      const count = async (q: string) => (await get('ops', `/vehicles/fleet/export.csv?${q}`)).headers['x-export-rows']
+      expect(await count('search=98000077')).toBe('1') // by driver phone
+      expect(await count(`search=ZZ09X7702&categoryId=${catId}`)).toBe('1')
+      expect(await count('search=ZZ09X7702&categoryId=999999')).toBe('0')
+      expect(await count('search=ZZ09X7702&cityId=999999')).toBe('0')
+      expect(await count('search=ZZ09X7702&expiringBy=2027-01-31')).toBe('1')
+      expect(await count('search=ZZ09X7702&expiringBy=2026-12-31')).toBe('0')
+      for (const q of ['expiringBy=2026-02-31', 'categoryId=abc', 'cityId=1;drop', 'status=gone']) {
+        expect((await get('ops', `/vehicles/fleet/export.csv?${q}`)).status, q).toBe(400)
+      }
+    } finally {
+      await pool.query('DELETE FROM driver_vehicle_documents WHERE vehicle_id = $1', [vehicleId])
+    }
+  })
+
   it('pending vehicle documents: returns the header even when the queue is empty, and never a file link', async () => {
     const res = await get('ops', '/vehicles/documents/pending/export.csv')
     expect(res.status, res.text).toBe(200)

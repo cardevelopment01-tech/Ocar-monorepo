@@ -14,6 +14,7 @@ import {
   type VehicleCategory, type VehicleBrand, type VehicleModel,
   type FleetVehicle, type PendingVehicleDoc, type ExpiringVehicleDoc,
 } from '@/lib/vehicle-api'
+import { cityApi, type AdminCity } from '@/lib/city-api'
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -601,6 +602,16 @@ function FleetTab() {
   const [blacklistTarget, setBlacklistTarget] = useState<FleetVehicle | null>(null)
   const exp = useCsvExport('/api/v1/admin/vehicles/fleet/export.csv', OPS_ROLES)
   const [actionLoading, setActionLoading] = useState(false)
+  // Report filters: they shape the download only, not the table below.
+  const [report, setReport] = useState({ categoryId: '', cityId: '', search: '', expiringBy: '' })
+  const [categories, setCategories] = useState<VehicleCategory[]>([])
+  const [cities, setCities] = useState<AdminCity[]>([])
+  useEffect(() => {
+    if (!exp.allowed) return
+    vehicleCategoryApi.list().then(setCategories).catch(() => {})
+    cityApi.list().then(setCities).catch(() => {})
+  }, [exp.allowed])
+  const runReport = () => void exp.run({ status: statusFilter || undefined, ...Object.fromEntries(Object.entries(report).filter(([, v]) => v.trim())) }, 'vehicle')
 
   const load = useCallback(async () => {
     setLoading(true); setError(false)
@@ -644,7 +655,6 @@ function FleetTab() {
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-base font-bold text-text-primary">Fleet</h2>
           <div className="flex items-center gap-2">
-          {exp.allowed && <ExportButton exporting={exp.exporting} onClick={() => void exp.run({ status: statusFilter }, 'vehicle')} />}
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
             className="border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none">
             <option value="">All Statuses</option>
@@ -655,6 +665,37 @@ function FleetTab() {
           </select>
           </div>
         </div>
+        {exp.allowed && (
+          <div className="mb-4 rounded-xl border border-border p-3 space-y-2">
+            <p className="text-sm font-semibold text-text-primary">Download fleet report</p>
+            <p className="text-xs text-text-muted">One row per cab: vehicle type, city, cab number, driver phone, document expiry dates (RC, insurance, permit, fitness, PUC, licence), and when the driver joined, was approved and last drove. Uses the status chosen above too.</p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs text-text-secondary">Vehicle type
+                <select value={report.categoryId} onChange={e => setReport(r => ({ ...r, categoryId: e.target.value }))}
+                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none">
+                  <option value="">All types</option>
+                  {categories.map(c => <option key={c.id} value={c.id}>{c.display_name}</option>)}
+                </select>
+              </label>
+              <label className="text-xs text-text-secondary">City
+                <select value={report.cityId} onChange={e => setReport(r => ({ ...r, cityId: e.target.value }))}
+                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none">
+                  <option value="">All cities</option>
+                  {cities.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className="text-xs text-text-secondary">Cab number or driver phone
+                <input value={report.search} maxLength={40} onChange={e => setReport(r => ({ ...r, search: e.target.value }))} placeholder="OD02 or 98765"
+                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none" />
+              </label>
+              <label className="text-xs text-text-secondary">A document expires by
+                <input type="date" value={report.expiringBy} onChange={e => setReport(r => ({ ...r, expiringBy: e.target.value }))}
+                  className="mt-1 block border border-border rounded-xl px-3 py-2 text-sm bg-surface-2 focus:outline-none" />
+              </label>
+              <ExportButton exporting={exp.exporting} onClick={runReport} />
+            </div>
+          </div>
+        )}
         <ExportStatus result={exp.result} />
         <div className="overflow-x-auto">
           <table className="data-table">

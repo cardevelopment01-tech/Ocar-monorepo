@@ -92,15 +92,33 @@ export const exportPayments = wrap(async (req, res) => {
   })
 })
 
+const VEHICLE_STATUSES = new Set(['pending', 'active', 'inactive', 'blacklisted'])
+const ID_RE = /^\d{1,9}$/
+
+// The fleet report: one row per cab with its city, document expiry dates and the driver's key dates.
 export const exportFleet = wrap(async (req, res) => {
+  const f: repo.FleetReportFilters = {}
   const status = str(req, 'status')
-  const rows = capped((await repo.listFleet(status)) as unknown as Row[])
+  if (status) { if (!VEHICLE_STATUSES.has(status)) throw httpError(400, 'Invalid status filter', 'VALIDATION_ERROR'); f.status = status }
+  const category = str(req, 'categoryId')
+  if (category) { if (!ID_RE.test(category)) throw httpError(400, 'Invalid vehicle type', 'VALIDATION_ERROR'); f.categoryId = parseInt(category, 10) }
+  const city = str(req, 'cityId')
+  if (city) { if (!ID_RE.test(city)) throw httpError(400, 'Invalid city', 'VALIDATION_ERROR'); f.cityId = parseInt(city, 10) }
+  const search = str(req, 'search')
+  if (search) f.search = search.slice(0, 40)
+  const by = str(req, 'expiringBy')
+  if (by) { if (!isDay(by)) throw httpError(400, 'Invalid date', 'VALIDATION_ERROR'); f.expiringBy = by }
+  const rows = (await repo.listFleetReport(f, EXPORT_MAX_ROWS + 1)) as Row[]
   await sendCsvExport(req, res, {
-    entity: 'fleet', targetTable: 'driver_vehicles', filters: status ? { status } : {}, rows,
+    entity: 'fleet', targetTable: 'driver_vehicles', filters: { ...f }, rows,
     columns: [
-      col('Plate', 'number_plate'), col('Vehicle', 'vehicle_name'), col('Brand', 'brand'), col('Category', 'category'),
-      col('Status', 'status'), col('Primary', 'is_primary'), col('Driver code', 'driver_code'), col('Driver', 'driver_name'),
-      col('Driver phone', 'driver_phone', phone), col('Added (UTC)', 'created_at', date),
+      col('Cab number', 'number_plate'), col('Vehicle type', 'category'), col('Vehicle', 'vehicle_name'), col('Brand', 'brand'),
+      col('City', 'city_name'), col('Cab status', 'status'), col('Primary cab', 'is_primary'),
+      col('Driver code', 'driver_code'), col('Driver', 'driver_name'), col('Driver phone', 'driver_phone', phone), col('Driver status', 'driver_status'),
+      col('RC valid till', 'rc_until', day), col('Insurance valid till', 'insurance_until', day), col('Permit valid till', 'permit_until', day),
+      col('Fitness valid till', 'fitness_until', day), col('PUC valid till', 'puc_until', day), col('Driving licence valid till', 'licence_until', day),
+      col('Cab added (UTC)', 'created_at', date), col('Driver joined (UTC)', 'driver_joined_at', date),
+      col('Driver approved (UTC)', 'driver_approved_at', date), col('Driver last ride (UTC)', 'last_ride_at', date),
     ],
   })
 })
