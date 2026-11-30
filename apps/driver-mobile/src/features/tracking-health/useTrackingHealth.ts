@@ -4,6 +4,8 @@ import * as Location from 'expo-location'
 import { isCurrentlyTracking } from '@/services/location/backgroundTask'
 import { useDriverPositionStore } from '@/services/location/driverPositionStore'
 import { assessTracking, NEEDS_CONFIRMATION, type TrackingIssue } from './trackingHealth'
+import { probeGps, reportHealthEvent } from '../diagnostics/diagnostics'
+import { trackingIssueData } from '../diagnostics/healthEvent'
 
 const CHECK_EVERY_MS = 10_000
 const RECOVERED_SHOWN_MS = 2_500
@@ -67,6 +69,8 @@ export function useTrackingHealth(isOnline: boolean, startFailed: boolean): Trac
       } else if (found !== null) {
         setRecovered(false)
       }
+      // Report only: a newly confirmed problem goes to the server log with a GPS test, so "no signal" can be told apart from "the phone has a fix but it never reached the app".
+      if (found !== null && found !== shown.current) void reportConfirmedIssue(found, Date.now() - onlineSince.current, lastAt == null ? null : Date.now() - lastAt)
       shown.current = found
       setIssue(found)
     } catch {
@@ -99,4 +103,10 @@ export function useTrackingHealth(isOnline: boolean, startFailed: boolean): Trac
   useEffect(() => { if (isOnline) void check() }, [startFailed, isOnline, check])
 
   return { issue, recovered, recheck: () => { void check() } }
+}
+
+/** The GPS test only runs for the two "quiet" causes, where it tells us whether the phone could give a fix at all. */
+async function reportConfirmedIssue(issue: TrackingIssue, sinceOnlineMs: number, fixAgeMs: number | null): Promise<void> {
+  const probe = issue === 'no_signal' || issue === 'not_running' ? await probeGps() : null
+  await reportHealthEvent('tracking_issue', trackingIssueData(issue, sinceOnlineMs, fixAgeMs, probe), { key: `tracking_issue:${issue}`, minGapMs: 10 * 60_000 })
 }

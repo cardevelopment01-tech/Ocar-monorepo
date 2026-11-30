@@ -2,6 +2,9 @@
 // Pure logic: the native module is passed in, so this file has no React Native imports and is unit tested. Every call is safe on a
 // build that does not have the module (an older binary, iOS, web): it reports "not available" instead of throwing.
 
+import type { ExitReport } from '../../features/diagnostics/exitReport'
+import type { NativeHealth } from '../../features/diagnostics/healthEvent'
+
 export interface NativeOverlay {
   hasPermission(): boolean
   openPermissionSettings(): void
@@ -16,6 +19,10 @@ export interface NativeOverlay {
   /** Optional: a binary built before drag-to-close does not have these. */
   setDismissEnabled?(on: boolean): void
   exitApp?(): void
+  /** Optional: a binary built before the exit-reason report does not have it. */
+  getExitReasons?(max: number): ExitReport
+  /** Optional, same reason: what Android is doing to the app now. */
+  getHealth?(): NativeHealth
   addListener?(event: 'onIconDismissed', listener: () => void): { remove(): void }
 }
 
@@ -40,6 +47,10 @@ export interface Overlay {
   onDismissed(listener: () => void): () => void
   /** Stops the location service and ends the app's process. */
   exitApp(): void
+  /** Why Android recently ended this app, with the phone's RAM; null on a binary without it. */
+  exitReport(max: number): ExitReport | null
+  /** What Android is doing to this app now (battery switch, standby bucket, memory, memory-pressure count); null on a binary without it. */
+  health(): NativeHealth | null
 }
 
 const guard = <T>(fn: () => T, fallback: T): T => {
@@ -65,6 +76,8 @@ export function createOverlay(native: NativeOverlay | null | undefined): Overlay
       setDismissEnabled: () => {},
       onDismissed: () => () => {},
       exitApp: () => {},
+      exitReport: () => null,
+      health: () => null,
     }
   }
   return {
@@ -83,5 +96,7 @@ export function createOverlay(native: NativeOverlay | null | undefined): Overlay
       return () => guard(() => sub?.remove(), undefined)
     },
     exitApp: () => guard(() => native.exitApp?.(), undefined),
+    exitReport: (max) => guard(() => native.getExitReasons?.(max) ?? null, null),
+    health: () => guard(() => native.getHealth?.() ?? null, null),
   }
 }
