@@ -367,7 +367,7 @@ is below the percentage).
 1. The server with migration 167 is deployed, and your phone runs a driver build that contains the `ocar-tracking` module at or above the minimum version.
 2. Set: Native pinger **on**, share **0**, "Drivers always on it" **your driver id**. Nobody else is affected.
 3. Go online in the app. Within a minute the logs show `ping token minted` (your `driverId`) and then `driver ping accepted` with `writer: native`
-   about every 20 seconds. In Athena, `06-daily-watch.sql` counts them as `tokens_minted` and `native_pings`; to see one, search `app_logs` for your driver id and
+   about every 30 seconds (one per location fix; on a real realme phone over 30 minutes the average gap was 35 s and the longest 52 s). In Athena, `06-daily-watch.sql` counts them as `tokens_minted` and `native_pings`; to see one, search `app_logs` for your driver id and
    `msg = 'driver ping accepted'` (filter year/month/day).
 4. Healthy means the native side reports `running` true, `healthy` true, `lastSuccessAgeS` between 0 and 60 and `lastErrorCode` null. There is no screen for this:
    you can only read it from a debug build. The server log line in step 3 is the proof that matters.
