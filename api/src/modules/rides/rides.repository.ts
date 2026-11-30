@@ -1,3 +1,4 @@
+import { getConfigValue } from '@/lib/system-config'
 import type { PoolClient } from 'pg'
 import { pool } from '@/db/client'
 import { cachedRead } from '@/lib/cache/reference-cache'
@@ -195,6 +196,9 @@ export async function findNearbyDrivers(params: {
   const max    = params.maxDrivers ?? 5
   const exclude = params.excludeDriverIds ?? []
   const excludeSql = exclude.length > 0 ? 'AND NOT (dls.driver_id = ANY($8::bigint[]))' : ''
+  // Admin setting (60-900 s, cached ~30 s); anything unreadable falls back to the old constant.
+  const graceRaw = Number(await getConfigValue('driver_match_grace_seconds', String(BACKGROUND_MATCH_GRACE_SECONDS)).catch(() => BACKGROUND_MATCH_GRACE_SECONDS))
+  const graceSeconds = Number.isFinite(graceRaw) ? Math.min(900, Math.max(BACKGROUND_MATCH_GRACE_SECONDS, Math.round(graceRaw))) : BACKGROUND_MATCH_GRACE_SECONDS
   const res = await pool.query<NearbyDriver>(
     `SELECT
        dls.driver_id,
@@ -241,11 +245,12 @@ export async function findNearbyDrivers(params: {
          $4
        )
        ${excludeSql}
-     ORDER BY distance_metres ASC
+     -- Live drivers first: with a longer grace, paused drivers must not crowd live ones out of the LIMIT.
+     ORDER BY dls.is_available DESC, distance_metres ASC
      LIMIT $5`,
     exclude.length > 0
-      ? [params.lat, params.lng, params.categoryIds, radius, max, params.minWalletBalance, BACKGROUND_MATCH_GRACE_SECONDS, exclude]
-      : [params.lat, params.lng, params.categoryIds, radius, max, params.minWalletBalance, BACKGROUND_MATCH_GRACE_SECONDS]
+      ? [params.lat, params.lng, params.categoryIds, radius, max, params.minWalletBalance, graceSeconds, exclude]
+      : [params.lat, params.lng, params.categoryIds, radius, max, params.minWalletBalance, graceSeconds]
   )
   return res.rows
 }
