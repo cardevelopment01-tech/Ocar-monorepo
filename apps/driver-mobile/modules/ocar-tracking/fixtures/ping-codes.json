@@ -1,0 +1,4 @@
+{
+  "_doc": "The stable error codes of POST /api/v1/rides/sessions/ping. Checked against the server by api/tests/unit/rides/ping-codes.test.ts and used by the Kotlin Outcome tests. Never rename one.",
+  "codes": ["AUTH_TOKEN_EXPIRED", "AUTH_TOKEN_INVALID", "AUTH_SESSION_REPLACED", "DRIVER_BANNED", "SESSION_ENDED", "NATIVE_DISABLED", "VALIDATION_ERROR", "RATE_LIMIT_EXCEEDED", "INTERNAL_ERROR"]
+}

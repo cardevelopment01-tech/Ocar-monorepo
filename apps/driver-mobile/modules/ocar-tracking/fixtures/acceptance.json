@@ -1,0 +1,13 @@
+{
+  "_doc": "Shared by the Kotlin tests and src/services/location/locationPolicy.test.ts so the two copies of the acceptance rule cannot drift. accuracyM null = the platform gave no figure.",
+  "cases": [
+    { "name": "no accuracy figure is accepted", "accuracyM": null, "msSinceLastLive": 0, "hasActiveRide": false, "send": true },
+    { "name": "exactly 80 m is accepted", "accuracyM": 80, "msSinceLastLive": 0, "hasActiveRide": false, "send": true },
+    { "name": "80.1 m is rough, too soon after a live send", "accuracyM": 80.1, "msSinceLastLive": 119999, "hasActiveRide": false, "send": false },
+    { "name": "rough fix goes after exactly 120 s", "accuracyM": 150, "msSinceLastLive": 120000, "hasActiveRide": false, "send": true },
+    { "name": "exactly 300 m rough fix is allowed after 120 s", "accuracyM": 300, "msSinceLastLive": 120000, "hasActiveRide": false, "send": true },
+    { "name": "300.1 m is never sent", "accuracyM": 300.1, "msSinceLastLive": 999999, "hasActiveRide": false, "send": false },
+    { "name": "a rough fix is never sent during a ride", "accuracyM": 150, "msSinceLastLive": 999999, "hasActiveRide": true, "send": false },
+    { "name": "an accurate fix during a ride is accepted", "accuracyM": 10, "msSinceLastLive": 0, "hasActiveRide": true, "send": true }
+  ]
+}

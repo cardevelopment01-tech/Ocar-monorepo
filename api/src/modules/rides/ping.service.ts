@@ -13,9 +13,11 @@ import * as repo from './rides.repository'
 import * as service from './rides.service'
 
 /** Stable error codes of POST /sessions/ping. The native client and the runbook key on these, so never rename one. */
-export type PingErrorCode =
-  | 'AUTH_TOKEN_EXPIRED' | 'AUTH_TOKEN_INVALID' | 'AUTH_SESSION_REPLACED'
-  | 'DRIVER_BANNED' | 'SESSION_ENDED' | 'NATIVE_DISABLED' | 'VALIDATION_ERROR' | 'RATE_LIMIT_EXCEEDED' | 'INTERNAL_ERROR'
+export const PING_ERROR_CODES = [
+  'AUTH_TOKEN_EXPIRED', 'AUTH_TOKEN_INVALID', 'AUTH_SESSION_REPLACED', 'DRIVER_BANNED', 'SESSION_ENDED',
+  'NATIVE_DISABLED', 'VALIDATION_ERROR', 'RATE_LIMIT_EXCEEDED', 'INTERNAL_ERROR',
+] as const
+export type PingErrorCode = (typeof PING_ERROR_CODES)[number]
 
 export class PingError extends Error {
   constructor(readonly status: number, readonly code: PingErrorCode, message: string, readonly retryAfter?: number) {
