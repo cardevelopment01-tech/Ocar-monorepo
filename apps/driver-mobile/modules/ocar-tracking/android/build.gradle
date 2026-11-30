@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.ocartracking'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.ocartracking"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+  testOptions {
+    unitTests.all { useJUnit() }
+  }
+}
+
+dependencies {
+  // The fused location client (same version expo-location already pulls in; nothing new in the app).
+  implementation 'com.google.android.gms:play-services-location:21.0.1'
+  testImplementation 'junit:junit:4.13.2'
+  // Android's own org.json is a stub in plain JVM unit tests; this is the real one (test-only).
+  testImplementation 'org.json:json:20240303'
+}

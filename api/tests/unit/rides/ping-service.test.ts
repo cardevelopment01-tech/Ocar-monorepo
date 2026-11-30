@@ -111,6 +111,8 @@ describe('mintPingToken', () => {
   it('mints for a cohort driver, carrying the online session and device session', async () => {
     const t = await mintPingToken(req(access), 42n, { id: 900 })
     expect(jwt.decode(t!)).toMatchObject({ sub: '42', onl: '900', dsid: 'fam-9', aud: 'ocar-ping' })
+    // the cached online session is refreshed so a quick offline-then-online does not make the first ping see the old id
+    expect(m.redisSet).toHaveBeenCalledWith('ping:onl:42', '900', 'EX', 30)
   })
   it('returns nothing when the pinger is off, there is no session, or minting fails', async () => {
     m.settings.mockResolvedValue({ ...ON, enabled: false })

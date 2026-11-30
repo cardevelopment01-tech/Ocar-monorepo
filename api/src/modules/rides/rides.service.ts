@@ -5,7 +5,7 @@ import { AppErrors } from '@/constants/errors'
 import { requirePersonName, cleanPersonName } from '@/lib/person-name'
 import { client as redis } from '@/db/redis'
 import { withTimeout } from '@/lib/with-timeout'
-import { startOtpKey, endOtpKey, activeRideByDriverKey, rideAckKey, driverHeartbeatKey, driverHeartbeatThrottleKey, driverSweepPausedKey } from '@/constants/redis-keys'
+import { startOtpKey, endOtpKey, activeRideByDriverKey, rideAckKey, driverHeartbeatKey, driverHeartbeatThrottleKey, driverSweepPausedKey, pingOnlineSessionKey } from '@/constants/redis-keys'
 import { getPresignedUrl } from '@/lib/storage'
 import crypto from 'crypto'
 import { config } from '@/config'
@@ -348,6 +348,8 @@ export async function goOffline(driverId: bigint, reason = 'driver_choice') {
   if (!session) return null
 
   await repo.endSession(BigInt(session.id), reason)
+  // A native ping still carrying this session's token must now get 409, not pass on the 30 s cached id.
+  await withTimeout(redis.del(pingOnlineSessionKey(driverId.toString()))).catch(() => undefined)
   await deactivateReturnCabRoutes(BigInt(session.id))
 
   await pool.query(

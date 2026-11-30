@@ -4,6 +4,7 @@ import type { Request } from 'express'
 import { client as redis } from '@/db/redis'
 import { withTimeout } from '@/lib/with-timeout'
 import { logger } from '@/lib/logger'
+import { pingOnlineSessionKey } from '@/constants/redis-keys'
 import { verifyAccessToken, verifyPingToken, signPingToken } from '@/lib/jwt'
 import { loadPingerSettings, isInPingCohort } from '@/lib/native-pinger'
 import { isDriverSessionReplaced } from '@/middleware/auth.middleware'
@@ -27,7 +28,7 @@ export class PingError extends Error {
 
 /** A 30 s Redis copy of "which session is this driver online in", so a ping costs a cache read, not a database read. */
 const ONLINE_CACHE_TTL_SEC = 30
-const onlineKey = (driverId: string) => `ping:onl:${driverId}`
+const onlineKey = pingOnlineSessionKey
 const PRINCIPAL_KEY = (id: string) => `auth:driver:${id}`
 
 async function currentOnlineSessionId(driverId: bigint): Promise<string | null> {
@@ -137,6 +138,8 @@ export async function mintPingToken(req: Pick<Request, 'headers'>, driverId: big
     const h = req.headers['authorization']
     if (h?.startsWith('Bearer ')) dsid = verifyAccessToken(h.slice(7)).sid ?? null
     const onl = String(session.id)
+    // The new online session is the truth now: do not leave the previous session's id in the 30 s cache for the first ping to trip over.
+    await withTimeout(redis.set(onlineKey(driverId.toString()), onl, 'EX', ONLINE_CACHE_TTL_SEC)).catch(() => undefined)
     logger.info({ driverId: driverId.toString(), onl }, 'ping token minted')
     return signPingToken({ driverId: driverId.toString(), onl, dsid })
   } catch (err) {
