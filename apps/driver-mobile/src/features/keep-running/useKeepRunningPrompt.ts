@@ -23,6 +23,8 @@ export function useKeepRunningPrompt(): void {
       try {
         const cur = { now: Date.now(), appVersion: Constants.expoConfig?.version ?? '', androidBuild: Device.osBuildId ?? '' }
         if (!shouldShowKeepRunning(parsePromptState(await AsyncStorage.getItem(KEY)), cur)) return
+        // Never over a trip in progress (an app restart mid-ride resumes online too). Not marked as shown, so it comes up at the next go-online.
+        if (useDriverSessionStore.getState().activeRide) return
         await AsyncStorage.setItem(KEY, JSON.stringify({ at: cur.now, appVersion: cur.appVersion, androidBuild: cur.androidBuild }))
         router.push('/keep-running')
       } catch {
