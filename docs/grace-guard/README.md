@@ -17,7 +17,7 @@ psql "$DATABASE_URL" -v base_start=2026-11-17 -v base_end=2026-12-01 -v new_star
 Advance bookings (`scheduled_for` set) are left out: their request-to-accept time is the booking lead time, not dispatch.
 In `03`, set the `300000` (the grace in milliseconds) to the current `driver_match_grace_seconds` x 1000, and the day ranges to your window.
 
-## What was checked (2026-12-01 session)
+## What was checked (2026-11-30)
 - `01` and `02` run on the local dev database (one day of 7 rides there). `02` returns `NOT ENOUGH RIDES` for an empty or under-20-ride window and 0.0 changes when both
   windows are the same. The `ROLL BACK` and `OK` branches were not run, because no database here has 20 or more rides in a window. They are one `CASE` over the numbers above it.
 - `03` ran on prd logs (read-only, 100 MB scanned): for 24 to 30 Nov it found 4 offers to drivers paused within the previous 5 minutes, 2 acked, 4 pushed. That
