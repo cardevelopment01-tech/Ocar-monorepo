@@ -3,6 +3,7 @@ import PostHog from 'posthog-react-native'
 import {
   getCrashlytics,
   recordError,
+  setAttribute,
   setCrashlyticsCollectionEnabled,
   setUserId,
 } from '@react-native-firebase/crashlytics'
@@ -82,6 +83,14 @@ export function identifyUser(role: 'driver' | 'rider', id: string | number | big
   safe(() => Sentry.setUser({ id: key }))
   safe(() => void setUserId(getCrashlytics(), key))
   safe(() => posthog?.identify(key))
+}
+
+/** Small string keys that ride on every crash report (Crashlytics custom keys, Sentry tags), e.g. which arm of a rollout the phone is in. No personal data. */
+export function setCrashKeys(keys: Record<string, string>): void {
+  for (const [k, v] of Object.entries(keys)) {
+    safe(() => void setAttribute(getCrashlytics(), k, v))
+    safe(() => Sentry.setTag(k, v))
+  }
 }
 
 export function resetUser(): void {

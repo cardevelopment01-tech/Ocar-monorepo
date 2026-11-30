@@ -17,11 +17,28 @@ let refreshTimer: ReturnType<typeof setInterval> | null = null
 let unsubscribeRide: (() => void) | null = null
 let tracking = false
 let lastStop: StopReason | null = null
+let running = false
+
+/** The app side listens here (wired in features/go-online/pingerWiring.ts) so this file needs no api or telemetry imports. */
+export type PingerObserver = {
+  /** The pinger stopped on its own (never for a stop the app asked for). */
+  stopped?: (reason: StopReason) => void
+  /** Which arm this driver is in and who is sending the idle pings now; called at every change. */
+  keys?: (k: { cohort: boolean; writer: 'native' | 'js' }) => void
+}
+let observer: PingerObserver = {}
+function emitKeys(): void { try { observer.keys?.({ cohort: !!token, writer: running ? 'native' : 'js' }) } catch { /* monitoring never breaks tracking */ } }
+export function setPingerObserver(o: PingerObserver): void { observer = o; emitKeys() }
 
 const native: NativePinger | null = Platform.OS === 'android' ? requireOptionalNativeModule<NativePinger>('OcarTracking') : null
 
 const client: PingerClient = createPingerClient(native, {
-  onStopped: (reason) => { lastStop = reason; if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null } },
+  onStopped: (reason) => {
+    lastStop = reason; running = false
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null }
+    emitKeys()
+    if (reason !== 'STOPPED_BY_APP') { try { observer.stopped?.(reason) } catch { /* ignore */ } }
+  },
   // Asked once per expiry by the native side; a failed refresh just leaves JS sending its own pings.
   onTokenNeeded: () => { void refresher?.().catch(() => {}) },
 })
@@ -32,9 +49,11 @@ export function setPingToken(next: string | null | undefined): void {
     // Out of the cohort now (switch turned off, version too old): stop using it.
     if (token && tracking) stopPinger()
     token = null
+    emitKeys()
     return
   }
   token = next
+  emitKeys()
   if (tracking) client.updateToken(next)
 }
 
@@ -50,8 +69,8 @@ export function onTrackingStarted(): void {
   tracking = true
   if (!token || !client.available) return
   const ok = client.start(BASE_URL, token)
-  if (!ok) return
-  lastStop = null
+  if (!ok) { try { observer.stopped?.('INIT_ERROR') } catch { /* ignore */ } return }
+  lastStop = null; running = true; emitKeys()
   if (!unsubscribeRide && rideSubscribe) unsubscribeRide = rideSubscribe((onRide) => client.setRideActive(onRide))
   if (!refreshTimer) refreshTimer = setInterval(() => { void refresher?.().catch(() => {}) }, REFRESH_EVERY_MS)
 }
@@ -65,6 +84,7 @@ export function onTrackingStopped(): void {
 
 function stopPinger(): void {
   client.stop()
+  running = false; emitKeys()
   unsubscribeRide?.(); unsubscribeRide = null
   if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null }
 }

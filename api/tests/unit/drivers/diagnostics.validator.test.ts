@@ -13,6 +13,10 @@ describe('diagnosticsSchema', () => {
     expect(b.exits).toEqual([])
     expect(diagnosticsSchema.safeParse({ device, exits: [exit], events: [event] }).success).toBe(true)
   })
+  it('accepts the pinger_stopped event the native pinger reports', () => {
+    const stopped = { at: 1_795_000_000_000, type: 'pinger_stopped', data: { reason: 'BACKOFF_TIMEOUT' } }
+    expect(diagnosticsSchema.safeParse({ device, events: [stopped] }).success).toBe(true)
+  })
   it('refuses a report with nothing in it', () => {
     expect(diagnosticsSchema.safeParse({ device }).success).toBe(false)
     expect(diagnosticsSchema.safeParse({ device, exits: [], events: [] }).success).toBe(false)

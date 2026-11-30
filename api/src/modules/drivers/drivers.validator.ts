@@ -148,7 +148,7 @@ export const diagnosticsSchema = z.object({
   })).max(20).default([]),
   events: z.array(z.object({
     at: z.number().int().min(0),
-    type: z.enum(['start_snapshot', 'resume_gap', 'tracking_issue']),
+    type: z.enum(['start_snapshot', 'resume_gap', 'tracking_issue', 'pinger_stopped']),
     data: eventData,
   })).max(10).default([]),
 }).refine((b) => b.exits.length + b.events.length > 0, 'nothing to report')
