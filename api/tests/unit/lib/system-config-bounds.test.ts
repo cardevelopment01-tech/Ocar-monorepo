@@ -83,3 +83,27 @@ describe('reminder picture folder', () => {
     expect(validateConfigBounds('kyc_banner_base_url', 'https://localhost/push')).not.toBeNull()
   })
 })
+
+describe('native pinger settings', () => {
+  it('bounds the percent and the grace', () => {
+    expect(validateConfigBounds('native_pinger_percent', '0')).toBeNull()
+    expect(validateConfigBounds('native_pinger_percent', '100')).toBeNull()
+    expect(validateConfigBounds('native_pinger_percent', '101')).toMatch(/between 0 and 100/)
+    expect(validateConfigBounds('driver_match_grace_seconds', '59')).toMatch(/between 60 and 900/)
+    expect(validateConfigBounds('driver_match_grace_seconds', '300')).toBeNull()
+  })
+  it('accepts only true/false for the master switch', () => {
+    expect(validateConfigBounds('native_pinger_enabled', 'true')).toBeNull()
+    expect(validateConfigBounds('native_pinger_enabled', 'True')).toMatch(/one of: true, false/)
+  })
+  it('refuses malformed id lists, brand lists and versions', () => {
+    expect(validateConfigBounds('native_pinger_force_driver_ids', '')).toBeNull()
+    expect(validateConfigBounds('native_pinger_force_driver_ids', '12,40')).toBeNull()
+    expect(validateConfigBounds('native_pinger_deny_driver_ids', '12, 40')).toMatch(/driver ids/)
+    expect(validateConfigBounds('native_pinger_deny_driver_ids', 'abc')).toMatch(/driver ids/)
+    expect(validateConfigBounds('native_pinger_brands_off', 'xiaomi,vivo')).toBeNull()
+    expect(validateConfigBounds('native_pinger_brands_off', 'Xiaomi')).toMatch(/lowercase brands/)
+    expect(validateConfigBounds('native_pinger_min_version', '1.6.0')).toBeNull()
+    expect(validateConfigBounds('native_pinger_min_version', '1.6')).toMatch(/1\.2\.3/)
+  })
+})
