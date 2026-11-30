@@ -113,3 +113,13 @@ describe('createOverlay', () => {
     })
   })
 })
+
+describe('exitReport', () => {
+  it('passes the native exit reasons through, and is null without the module or on a binary that lacks the call', () => {
+    const report = { brand: 'realme', model: 'RMX3381', sdk: 33, totalMemMb: 5625, lowRam: false, exits: [] }
+    expect(createOverlay(fakeNative({ getExitReasons: vi.fn(() => report) })).exitReport(10)).toEqual(report)
+    expect(createOverlay(fakeNative()).exitReport(10)).toBeNull()
+    expect(createOverlay(null).exitReport(10)).toBeNull()
+    expect(createOverlay(fakeNative({ getExitReasons: () => { throw new Error('boom') } })).exitReport(10)).toBeNull()
+  })
+})

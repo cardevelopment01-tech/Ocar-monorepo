@@ -123,3 +123,24 @@ export const verificationSubmitSchema = z.object({
 export const verificationConsentSchema = z.object({
   app_version: z.string().max(32).optional(),
 })
+
+// Why Android last ended the driver app, reported by the app on its next start (see apps/driver-mobile reportProcessExits). Bounded so a
+// bad client cannot write a large log line.
+export const processExitsSchema = z.object({
+  device: z.object({
+    brand: z.string().max(40),
+    model: z.string().max(60),
+    sdk: z.number().int().min(1).max(99),
+    totalMemMb: z.number().int().min(0).max(100_000),
+    lowRam: z.boolean(),
+    appVersion: z.string().max(20),
+  }),
+  exits: z.array(z.object({
+    at: z.number().int().min(0),
+    reason: z.string().max(40),
+    importance: z.number().int().min(0).max(1000),
+    pssMb: z.number().int().min(0).max(100_000),
+    rssMb: z.number().int().min(0).max(100_000),
+    description: z.string().max(120).nullable(),
+  })).min(1).max(20),
+})

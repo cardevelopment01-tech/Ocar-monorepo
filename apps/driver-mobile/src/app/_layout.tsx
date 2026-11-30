@@ -29,6 +29,7 @@ import { useSessionResync } from '@/features/go-online/useSessionResync'
 import { usePushNotificationRouting } from '@/features/notifications/usePushNotificationRouting'
 import { usePushRegistration } from '@/features/notifications/usePushSetup'
 import { useStandingSync } from '@/features/account/useStandingSync'
+import { reportProcessExits } from '@/features/diagnostics/reportProcessExits'
 // Registers the background-location TaskManager task at module scope -- must run
 // unconditionally at app startup, since Android can invoke the task in a headless
 // JS instance after the app process was killed (see backgroundTask.ts).
@@ -72,6 +73,13 @@ function RootLayout() {
   useEffect(() => {
     if (accountId) identifyUser('driver', accountId)
     else resetUser()
+  }, [accountId])
+
+  // Why did Android last end this app? Sent once per start, a little after launch so it never competes with the first screen.
+  useEffect(() => {
+    if (!accountId) return
+    const t = setTimeout(() => { void reportProcessExits() }, 20_000)
+    return () => clearTimeout(t)
   }, [accountId])
   const pathname = usePathname()
   useEffect(() => {

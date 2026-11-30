@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express'
 import * as service from './drivers.service'
+import { logger } from '@/lib/logger'
 
 export async function getMe(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -18,6 +19,12 @@ export async function updateMe(req: Request, res: Response, next: NextFunction):
   } catch (err) {
     next(err)
   }
+}
+
+/** One log line per report, queryable in Athena as `driver process exits`. Importance <= 125 means Android ended the app while it was visible or running a foreground service. */
+export function reportProcessExits(req: Request, res: Response): void {
+  logger.info({ driverId: req.driver!.id.toString(), ...(req.body as object) }, 'driver process exits')
+  res.status(204).end()
 }
 
 export async function getPersonalInfo(req: Request, res: Response, next: NextFunction): Promise<void> {

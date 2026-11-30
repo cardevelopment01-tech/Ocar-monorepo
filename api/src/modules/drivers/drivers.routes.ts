@@ -16,6 +16,7 @@ import {
   verificationUploadInitSchema,
   verificationSubmitSchema,
   verificationConsentSchema,
+  processExitsSchema,
 } from './drivers.validator'
 
 const router: IRouter = Router()
@@ -27,6 +28,8 @@ const activeGuard = [authenticate(), requireDriver('active')]
 
 router.get('/me', ...guard, controller.getMe)
 router.patch('/me', ...guard, validate(updateProfileSchema), controller.updateMe)
+// Not a feature: the app tells us why Android ended it, so "drivers go silent" can be traced to a cause (log only, nothing stored).
+router.post('/me/diagnostics/exits', ...guard, validate(processExitsSchema), controller.reportProcessExits)
 
 router.get('/onboarding/personal-info',  ...guard, controller.getPersonalInfo)
 router.post('/onboarding/personal-info', ...guard, validate(personalInfoSchema), controller.savePersonalInfo)
