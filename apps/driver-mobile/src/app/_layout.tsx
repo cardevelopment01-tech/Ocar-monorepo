@@ -29,7 +29,8 @@ import { useSessionResync } from '@/features/go-online/useSessionResync'
 import { usePushNotificationRouting } from '@/features/notifications/usePushNotificationRouting'
 import { usePushRegistration } from '@/features/notifications/usePushSetup'
 import { useStandingSync } from '@/features/account/useStandingSync'
-import { reportProcessExits } from '@/features/diagnostics/reportProcessExits'
+import { sendStartReport } from '@/features/diagnostics/diagnostics'
+import { useResumeGapTelemetry } from '@/features/diagnostics/useResumeGapTelemetry'
 // Registers the background-location TaskManager task at module scope -- must run
 // unconditionally at app startup, since Android can invoke the task in a headless
 // JS instance after the app process was killed (see backgroundTask.ts).
@@ -67,6 +68,7 @@ function RootLayout() {
   usePushNotificationRouting()
   usePushRegistration()
   useStandingSync()
+  useResumeGapTelemetry()
 
   // Reports are keyed by role and id only (never phone or name), and follow login/logout.
   const accountId = useAuthStore((s) => s.driver?.id)
@@ -78,7 +80,7 @@ function RootLayout() {
   // Why did Android last end this app? Sent once per start, a little after launch so it never competes with the first screen.
   useEffect(() => {
     if (!accountId) return
-    const t = setTimeout(() => { void reportProcessExits() }, 20_000)
+    const t = setTimeout(() => { void sendStartReport() }, 20_000)
     return () => clearTimeout(t)
   }, [accountId])
   const pathname = usePathname()

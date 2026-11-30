@@ -21,9 +21,19 @@ export async function updateMe(req: Request, res: Response, next: NextFunction):
   }
 }
 
-/** One log line per report, queryable in Athena as `driver process exits`. Importance <= 125 means Android ended the app while it was visible or running a foreground service. */
-export function reportProcessExits(req: Request, res: Response): void {
-  logger.info({ driverId: req.driver!.id.toString(), ...(req.body as object) }, 'driver process exits')
+/**
+ * What the driver app reports about why it went quiet. One log line per exit (`driver process exits`: importance <= 125 means Android ended the
+ * app while it was visible or running its location service) and one per event (`driver health event`), all queryable in Athena. Nothing is stored.
+ */
+export function reportDiagnostics(req: Request, res: Response): void {
+  // The validator checks the body but does not apply schema defaults, so a missing list is read as empty here.
+  const body = req.body as { device: object; exits?: object[]; events?: object[] }
+  const { device } = body
+  const exits = body.exits ?? []
+  const events = body.events ?? []
+  const driverId = req.driver!.id.toString()
+  if (exits.length) logger.info({ driverId, device, exits }, 'driver process exits')
+  for (const event of events) logger.info({ driverId, device, event }, 'driver health event')
   res.status(204).end()
 }
 

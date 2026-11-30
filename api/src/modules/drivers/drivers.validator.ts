@@ -124,9 +124,12 @@ export const verificationConsentSchema = z.object({
   app_version: z.string().max(32).optional(),
 })
 
-// Why Android last ended the driver app, reported by the app on its next start (see apps/driver-mobile reportProcessExits). Bounded so a
-// bad client cannot write a large log line.
-export const processExitsSchema = z.object({
+// What the driver app tells us about why it went quiet (see apps/driver-mobile src/features/diagnostics): why Android last ended it, and small
+// health events. Bounded so a bad client cannot write large log lines.
+const eventData = z.record(z.string().max(30), z.union([z.string().max(60), z.number(), z.boolean(), z.null()]))
+  .refine((o) => Object.keys(o).length <= 20, 'too many fields')
+
+export const diagnosticsSchema = z.object({
   device: z.object({
     brand: z.string().max(40),
     model: z.string().max(60),
@@ -142,5 +145,10 @@ export const processExitsSchema = z.object({
     pssMb: z.number().int().min(0).max(100_000),
     rssMb: z.number().int().min(0).max(100_000),
     description: z.string().max(120).nullable(),
-  })).min(1).max(20),
-})
+  })).max(20).default([]),
+  events: z.array(z.object({
+    at: z.number().int().min(0),
+    type: z.enum(['start_snapshot', 'resume_gap', 'tracking_issue']),
+    data: eventData,
+  })).max(10).default([]),
+}).refine((b) => b.exits.length + b.events.length > 0, 'nothing to report')

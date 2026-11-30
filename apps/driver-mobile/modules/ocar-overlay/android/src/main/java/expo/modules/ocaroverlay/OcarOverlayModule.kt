@@ -28,7 +28,10 @@ class OcarOverlayModule : Module() {
 
     // On a JS reload the new module instance can be created before the old one is destroyed: clear the listener only if it is still ours.
     val dismissListener: () -> Unit = { sendEvent("onIconDismissed") }
-    OnCreate { OverlayIcon.onDismissed = dismissListener }
+    OnCreate {
+      OverlayIcon.onDismissed = dismissListener
+      appContext.reactContext?.let { try { TrimStats.register(it) } catch (e: Exception) { /* memory-pressure count stays 0 */ } }
+    }
     OnDestroy { if (OverlayIcon.onDismissed === dismissListener) OverlayIcon.onDismissed = null }
 
     /** Turns the drag-to-close X on or off (it is off while the driver is on a ride). */
@@ -77,7 +80,6 @@ class OcarOverlayModule : Module() {
      */
     Function("getExitReasons") { max: Int ->
       val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-      val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
       val exits: List<Map<String, Any?>> = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) emptyList() else try {
         am.getHistoricalProcessExitReasons(context.packageName, 0, max.coerceIn(1, 20)).map {
           mapOf(
@@ -90,15 +92,11 @@ class OcarOverlayModule : Module() {
           )
         }
       } catch (e: Exception) { emptyList() }
-      mapOf(
-        "brand" to Build.MANUFACTURER,
-        "model" to Build.MODEL,
-        "sdk" to Build.VERSION.SDK_INT,
-        "totalMemMb" to mem.totalMem / (1024 * 1024),
-        "lowRam" to am.isLowRamDevice,
-        "exits" to exits,
-      )
+      deviceInfo(context) + mapOf("exits" to exits)
     }
+
+    /** What Android is doing to this app right now (battery switch, standby bucket, memory, memory-pressure count). Read-only; never throws. */
+    Function("getHealth") { healthSnapshot(context) }
   }
 }
 
