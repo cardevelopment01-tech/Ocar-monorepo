@@ -2,7 +2,7 @@
 // long the app was away from the screen and whether location kept arriving meanwhile, and a GPS test when the app says it has no signal.
 // Pure builders and rate limiting, so they are unit tested; the sending lives in diagnostics.ts.
 
-export type HealthEventType = 'start_snapshot' | 'resume_gap' | 'tracking_issue'
+export type HealthEventType = 'start_snapshot' | 'resume_gap' | 'tracking_issue' | 'pinger_stopped'
 export type EventData = Record<string, string | number | boolean | null>
 export type HealthEvent = { at: number; type: HealthEventType; data: EventData }
 
