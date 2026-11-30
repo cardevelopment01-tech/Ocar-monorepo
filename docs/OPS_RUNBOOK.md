@@ -342,6 +342,97 @@ Prod **metrics** are not archived to S3 — they live in Grafana Cloud only
   kernel maximum, which these servers report as effectively unlimited. "Active series
   usage" warns at 70% (early) and 85% of the 15,000 cap.
 
+## Native pinger (driver app keep-alive)
+
+A small Kotlin keep-alive inside the driver app's location service that tells the server the driver is still there, so Android putting the app to
+sleep does not pause the driver. Design: `docs/superpowers/specs/2026-11-30-native-driver-tracking-design.md`. Queries to read the rollout:
+`docs/athena/native-pinger/` (its README says how to read them). **Everything is off by default**: with the switch off the app behaves exactly as before.
+
+Settings: Admin → Config → System Config → Drivers. A change to any of them takes effect at once (the cache is cleared on save).
+
+| Setting (title) | Key | Default | What it does |
+|---|---|---|---|
+| Native pinger | `native_pinger_enabled` | off | Master switch. Off = nobody is on it, and anyone who was gets `410 NATIVE_DISABLED` on their next ping and falls back |
+| Native pinger share of drivers | `native_pinger_percent` | 0 | 0 to 100, always the same drivers (by driver id) |
+| Native pinger minimum app version | `native_pinger_min_version` | 0.0.0 | Lowest driver app version allowed |
+| Phone brands kept off it | `native_pinger_brands_off` | empty | Lowercase, comma separated, e.g. `xiaomi,vivo` |
+| Drivers always on it (test phones) | `native_pinger_force_driver_ids` | empty | Driver ids, comma separated. Still needs the master switch on |
+| Drivers never on it | `native_pinger_deny_driver_ids` | empty | Driver ids. Wins over everything |
+| Keep matching a silent driver for | `driver_match_grace_seconds` | 60 | See "Grace guard" below. Allowed 60 to 900 |
+
+Who is in: master switch off = nobody. Otherwise "never" list beats "always" list, which beats the version, brand and share rules (share = driver id mod 100
+is below the percentage).
+
+### Enable it on your own phone first
+1. The server with migration 167 is deployed, and your phone runs a driver build that contains the `ocar-tracking` module at or above the minimum version.
+2. Set: Native pinger **on**, share **0**, "Drivers always on it" **your driver id**. Nobody else is affected.
+3. Go online in the app. Within a minute the logs show `ping token minted` (your `driverId`) and then `driver ping accepted` with `writer: native`
+   about every 20 seconds. In Athena, `06-daily-watch.sql` counts them as `tokens_minted` and `native_pings`; to see one, search `app_logs` for your driver id and
+   `msg = 'driver ping accepted'` (filter year/month/day).
+4. Healthy means the native side reports `running` true, `healthy` true, `lastSuccessAgeS` between 0 and 60 and `lastErrorCode` null. There is no screen for this:
+   you can only read it from a debug build. The server log line in step 3 is the proof that matters.
+5. Lock the phone for 30 minutes and look again: the pings should keep arriving and you should not be paused. Then swipe the app from recents and see what happens
+   (this is the test that decides whether it works on that phone; write down the brand and Android version).
+6. To turn it off: switch **off** (everyone falls back within one ping) or add your id to "Drivers never on it".
+
+### Ping error codes
+`POST /api/v1/rides/sessions/ping` answers with `application/problem+json`: `type`, `title`, `status`, `code`, `request_id`, and `retry_after` on a 429. The
+`X-Request-Id` header carries the same id. Look the id up with the Athena named query `app-logs-by-request-id`. The codes never change (tested in
+`api/tests/unit/rides/ping-codes.test.ts`).
+
+| Code | Status | Meaning | What the app does | You do |
+|---|---|---|---|---|
+| `AUTH_TOKEN_EXPIRED` | 401 | The 24 h ping token ran out | Asks the JS side for a new one once, keeps going when it arrives | Nothing, unless it repeats; then check `/sessions/current` is returning `ping_token` |
+| `AUTH_TOKEN_INVALID` | 401 | Token is not a valid ping token (wrong signature, wrong audience, or a normal login token) | Stops (`TOKEN_INVALID`); the normal path keeps sending | A burst after a JWT secret rotation is expected: drivers get a new token the next time they go online or the app resyncs |
+| `AUTH_SESSION_REPLACED` | 401 | The driver went online on another phone | Stops | Nothing |
+| `DRIVER_BANNED` | 403 | Account banned or suspended | Stops | Nothing |
+| `SESSION_ENDED` | 409 | The online session ended (went offline) | Stops | Nothing |
+| `NATIVE_DISABLED` | 410 | Switch off, or this driver is no longer in the cohort | Stops; the normal path takes over | Nothing; this is how a rollback reaches phones |
+| `VALIDATION_ERROR` | 422 | Bad body or coordinates | Drops that one ping | Many of them is an app bug: find the build from the `app_version` on the request line |
+| `RATE_LIMIT_EXCEEDED` | 429 | More than 12 pings a minute for this driver | Waits `retry_after` seconds and retries; not counted as unhealthy | A lot of them means a loop in the app |
+| `INTERNAL_ERROR` | 5xx | Server error (or no network) | Retries after 3 s, doubling to 30 s with random spread; gives up after 10 minutes of failures in a row (`BACKOFF_TIMEOUT`) and the normal path takes over | See below |
+
+The other reasons a pinger stops by itself: `FGS_DEAD` (the app's location service is gone, so the pinger would be running without protection) and `INIT_ERROR`.
+The app does not send the stop reason to the server yet, so for now you only see these through the status codes above.
+
+### Unhealthy pinger loop
+Check each morning while it rolls out:
+1. Run `05-ping-status-by-hour.sql`. `fail_pct` is 401 plus 5xx over live pings (429 and 409/410 are left out as expected answers).
+2. Run `06-daily-watch.sql`. Pauses per day should not rise in the days after a step up.
+3. If `fail_pct` is above 5% on any day at 50% or higher, or three or more drivers show ten failed pings in a row (at 10%): **stop the rollout**. Set "Native pinger share of
+   drivers" to 0 (everyone but the "always" list falls back within one ping), or switch **off** to stop all of it. Then find the cause from the code
+   column: a spike of `AUTH_TOKEN_INVALID` points at a token problem, 5xx at the server.
+4. Nothing is lost by stopping: the app's normal path starts sending again whenever the native side is not healthy, so a driver is covered either way.
+5. Write the day, the cause and the code in the rollout note. Restart at the same step only after the cause is fixed.
+
+### Grace guard (`driver_match_grace_seconds`)
+After a driver is paused for silence they can still be offered rides for this many seconds. Raising it covers short silences but can send offers to a phone
+that will not answer, so accept times can get worse. First set "Pause a silent driver after" (`driver_idle_pause_seconds`) to 300 s, which is a separate setting.
+- Baseline: record 14 days of accept time and offer timeouts at 60 s before raising anything. **The baseline and window queries are not in the Athena pack yet**
+  (they need the ride tables, not the logs): run them by hand and put the numbers in the rollout note.
+- Go 60 → 300 with live drivers first. Go to 600 only after 14 days at 300 without tripping the guard.
+- Trip rule: in any window of at least 20 rides, if accept time is worse by more than 20% or offer timeouts are up by more than 10 points, set it back to 60.
+- If after 14 days there is no window of 20 rides to judge and the driver-side proxy is below 20%, set it back to 60.
+
+### Worked example: one driver, one ping
+The app starts the pinger once background tracking is up and the driver has a ping token; JS then calls `updateToken` with each fresh token and `stop` when the driver
+goes offline or logs out. A location ping (the token is the Bearer token; it is not a normal login token):
+```
+POST https://api.ocarindia.com/api/v1/rides/sessions/ping
+Authorization: Bearer <ping token>
+{"kind":"location","lat":20.2961,"lng":85.8245,"recordedAt":"2026-12-01T09:00:00.000Z"}
+
+200  {"success":true}                      X-Request-Id: 7c1f…
+```
+While the driver has a ride, a location ping is treated as a heartbeat only (the ride trail stays on the normal path). A few minutes later the driver goes offline
+and the next ping gets:
+```
+409  application/problem+json
+{"type":"https://ocar.in/problems/session-ended","title":"The online session has ended","status":409,"code":"SESSION_ENDED","request_id":"b94e…"}
+```
+The pinger stops itself with reason `SESSION_ENDED`. In the logs the 200 is `driver ping accepted` (with `kind`, `writer`) and both are `request completed` lines for
+`/api/v1/rides/sessions/ping` with their `res.statusCode`.
+
 ## A driver or rider says "I never got the OTP"
 
 SMS goes out through BulkSMSPlans (`api/src/providers/sms.provider.ts`). A send is "sent" in our data as soon as the vendor accepts it, so
