@@ -408,8 +408,7 @@ Check each morning while it rolls out:
 ### Grace guard (`driver_match_grace_seconds`)
 After a driver is paused for silence they can still be offered rides for this many seconds. Raising it covers short silences but can send offers to a phone
 that will not answer, so accept times can get worse. First set "Pause a silent driver after" (`driver_idle_pause_seconds`) to 300 s, which is a separate setting.
-- Baseline: record 14 days of accept time and offer timeouts at 60 s before raising anything. **The baseline and window queries are not in the Athena pack yet**
-  (they need the ride tables, not the logs): run them by hand and put the numbers in the rollout note.
+- Baseline: run `docs/grace-guard/01-daily.sql` over the 14 days before raising anything and put the output in the rollout note. After the change, `02-compare-windows.sql` gives the verdict (`ROLL BACK`, `OK` or `NOT ENOUGH RIDES`). Both are read-only psql queries: run them on a replica or snapshot, not the live database, and only with the owner's OK. `03-proxy-offers-to-silent-drivers.sql` (Athena) is the fallback when no window has 20 rides.
 - Go 60 → 300 with live drivers first. Go to 600 only after 14 days at 300 without tripping the guard.
 - Trip rule: in any window of at least 20 rides, if accept time is worse by more than 20% or offer timeouts are up by more than 10 points, set it back to 60.
 - If after 14 days there is no window of 20 rides to judge and the driver-side proxy is below 20%, set it back to 60.
