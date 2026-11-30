@@ -5,7 +5,7 @@
 export type KeepRunningGuide = { title: string; steps: string[] }
 
 // Phones that clear "recent apps" with a cleaner (Xiaomi, Oppo family, Vivo) close Ocar when the driver swipes it away unless its card is locked.
-const LOCK_IN_RECENTS = 'Open recent apps and lock the Ocar card (long-press it or pull it down, then tap the padlock) so clearing recent apps does not close it'
+const LOCK_IN_RECENTS = 'Lock Ocar in recent apps: long-press or pull down its card, then tap the padlock'
 
 const COMMON = 'Open battery settings below, find Ocar, and choose "Unrestricted" (or "Don\'t optimise")'
 
