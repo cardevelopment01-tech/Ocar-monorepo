@@ -69,8 +69,8 @@ export const ISSUE_COPY: Record<TrackingIssue, IssueCopy> = {
     action: 'restart', actionLabel: 'Restart', tone: 'warning',
   },
   no_signal: {
-    title: 'Waiting for GPS',
-    message: 'Move to open sky or away from tall buildings. Requests resume when your location is back.',
+    title: 'Location has gone quiet',
+    message: 'Ocar is not getting your location. Check that your phone lets Ocar run in the background: Profile, then Keep Ocar running.',
     tone: 'info',
   },
 }

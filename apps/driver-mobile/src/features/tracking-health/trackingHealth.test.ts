@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEGRADED_AFTER_MS } from '@/services/location/locationPolicy'
+import { TRACKING_NOTICE } from './trackingNotice'
 import { assessTracking, ISSUE_COPY, NEEDS_CONFIRMATION, NO_SIGNAL_AFTER_MS, START_GRACE_MS, type TrackingSnapshot } from './trackingHealth'
 
 const healthy: TrackingSnapshot = {
@@ -48,6 +49,16 @@ describe('issue copy', () => {
       if (issue === 'no_signal') expect(c.action).toBeUndefined()
       else { expect(c.action).toBeDefined(); expect(c.actionLabel).toBeTruthy() }
     }
+  })
+  // Value: protects=a driver whose phone put Ocar to sleep is not told to look for open sky (most quiet-location pauses are the phone, not the GPS);
+  // fails_when=the old GPS wording comes back, or the pointer to the Keep Ocar running guide is dropped; why_new=the wording changed in this change;
+  // seam=none; no_claim=how the driver reads it.
+  it('the quiet-location lines do not blame the GPS and point to the Keep Ocar running guide', () => {
+    for (const text of [ISSUE_COPY.no_signal.title, ISSUE_COPY.no_signal.message, TRACKING_NOTICE.no_signal.row.title, TRACKING_NOTICE.no_signal.row.message]) {
+      expect(text.toLowerCase()).not.toMatch(/gps|open sky|tall buildings/)
+    }
+    expect(ISSUE_COPY.no_signal.message).toContain('Keep Ocar running')
+    expect(TRACKING_NOTICE.no_signal.row.message).toContain('Keep Ocar running')
   })
   it('stays short enough to read at a glance on a phone', () => {
     for (const c of Object.values(ISSUE_COPY)) { expect(c.title.length).toBeLessThanOrEqual(34); expect(c.message.length).toBeLessThanOrEqual(130) }

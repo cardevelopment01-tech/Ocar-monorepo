@@ -56,7 +56,7 @@ export const TRACKING_NOTICE: Record<TrackingIssue, TrackingNoticeCopy> = {
   },
   no_signal: {
     tone: 'info',
-    row: { title: 'Waiting for GPS', message: 'Move to open sky' },
+    row: { title: 'Location quiet', message: 'Check Keep Ocar running' },
   },
 }
 
