@@ -1,7 +1,7 @@
 import { rateLimit } from 'express-rate-limit'
 import { RedisStore, type RedisReply } from 'rate-limit-redis'
 import type { Request } from 'express'
-import { verifyAccessToken, verifyPendingTotpToken } from '@/lib/jwt'
+import { verifyAccessToken, verifyPendingTotpToken, verifyPingToken } from '@/lib/jwt'
 import { client as redis, withTimeout } from '@/db/redis'
 import { logger } from '@/lib/logger'
 import { sha256 } from '@/lib/hash'
@@ -85,7 +85,8 @@ function principalKey(req: Request): string {
       const { sub, role } = verifyAccessToken(header.slice(7))
       return `${role}:${sub}`
     } catch {
-      // fall through to IP keying below
+      // not an access token: a native ping token is keyed per driver too, so drivers behind one phone-network IP do not share a limit
+      try { return `driver:${verifyPingToken(header.slice(7)).driverId}` } catch { /* fall through to IP keying below */ }
     }
   }
   return req.ip ?? 'unknown'
@@ -330,3 +331,25 @@ const maskedCallLimiterOptions: Parameters<typeof rateLimit>[0] = {
 const callStore = redisStore('rl:call:')
 if (callStore !== undefined) maskedCallLimiterOptions.store = callStore
 export const maskedCallLimiter = rateLimit(maskedCallLimiterOptions)
+
+// Native pinger pings: 12 a minute per driver (idle cadence is one fix per 30 s plus a heartbeat timer, so a retry burst still fits).
+const pingLimiterOptions: Parameters<typeof rateLimit>[0] = {
+  windowMs: 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+  passOnStoreError: true,
+  keyGenerator: (req) => `ping:${principalKey(req)}`,
+  // Same problem+json shape as the route's own errors; the native client reads `retry_after` and waits, without treating 429 as a failure.
+  handler: (req, res) => {
+    const retryAfter = 60
+    res.status(429).type('application/problem+json').set('Retry-After', String(retryAfter)).set('X-Request-Id', req.requestId).json({
+      type: 'https://ocar.in/problems/rate-limit-exceeded', title: 'Too many pings', status: 429,
+      code: 'RATE_LIMIT_EXCEEDED', request_id: req.requestId, retry_after: retryAfter,
+    })
+  },
+}
+const pingStore = redisStore('rl:ping:')
+if (pingStore !== undefined) pingLimiterOptions.store = pingStore
+export const pingLimiter = rateLimit(pingLimiterOptions)

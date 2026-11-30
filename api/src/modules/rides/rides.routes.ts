@@ -8,6 +8,8 @@ import { getPresignedUrl } from '@/lib/storage'
 import { withTripWindow } from '@/lib/trip-window'
 import { requireSupportedApp } from '@/modules/app-version/app-version.routes'
 import * as service from './rides.service'
+import { authorizePing, acceptPing, mintPingToken, PingError } from './ping.service'
+import { pingLimiter } from '@/middleware/rateLimit.middleware'
 import { rescheduleAdvanceRide } from './advance.service'
 import { listDriverReservations, listStartedBookings, confirmReservation, declineReservation, startReservation } from './reservation.service'
 import { processDispatchScheduled } from '@/jobs/processors/dispatch-scheduled.processor'
@@ -139,7 +141,8 @@ router.post('/sessions/online', authenticate(), onlyDriver, requireSupportedApp,
   try {
     const driverId = req.driver!.id
     const session = await service.goOnline(driverId, req.body as Parameters<typeof service.goOnline>[1])
-    res.json(session)
+    const pingToken = await mintPingToken(req, driverId, session)
+    res.json(pingToken ? { ...session, ping_token: pingToken } : session)
   } catch (err) { next(err) }
 })
 
@@ -165,6 +168,29 @@ router.post('/:id/track', authenticate(), onlyDriver, async (req, res, next) => 
     const result = await service.recordTrailBatch(req.driver!.id, rideId, (req.body as { fixes?: unknown } | undefined)?.fixes)
     res.json({ success: true, ...result })
   } catch (err) { next(err) }
+})
+
+// Native pinger. Its own token, not authenticate(): the token carries no role and cannot be used anywhere else.
+// Errors are RFC 9457 problem+json with a stable `code`, the request id (body and X-Request-Id) and `retry_after` on 429.
+function sendPingProblem(req: import('express').Request, res: import('express').Response, e: PingError): void {
+  res.status(e.status).type('application/problem+json').set('X-Request-Id', req.requestId)
+  if (e.retryAfter !== undefined) res.set('Retry-After', String(e.retryAfter))
+  res.json({
+    type: 'https://ocar.in/problems/' + e.code.toLowerCase().replace(/_/g, '-'),
+    title: e.message, status: e.status, code: e.code, request_id: req.requestId,
+    ...(e.retryAfter !== undefined ? { retry_after: e.retryAfter } : {}),
+  })
+}
+
+router.post('/sessions/ping', pingLimiter, async (req, res, next) => {
+  try {
+    const { driverId, sessionId } = await authorizePing(req)
+    await acceptPing(driverId, sessionId, req.body, 'native')
+    res.set('X-Request-Id', req.requestId).json({ success: true })
+  } catch (err) {
+    if (err instanceof PingError) { sendPingProblem(req, res, err); return }
+    next(err)
+  }
 })
 
 router.post('/sessions/heartbeat', authenticate(), onlyDriver, async (req, res, next) => {
@@ -196,7 +222,8 @@ router.get('/sessions/current', authenticate(), onlyDriver, async (req, res, nex
   try {
     const driverId = req.driver!.id
     const session = await repo.getActiveSession(driverId)
-    res.json(session)
+    const pingToken = await mintPingToken(req, driverId, session)
+    res.json(session && pingToken ? { ...session, ping_token: pingToken } : session)
   } catch (err) { next(err) }
 })
 
