@@ -3,6 +3,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { handleSessionReplaced } from '@/services/sessionReplaced'
 import { tokenRefresher } from '@/services/tokenRefresher'
 import { restrictionFromErrorCode } from '@/features/account/accountStanding'
+import * as Device from 'expo-device'
 
 export const API_URL = process.env['EXPO_PUBLIC_API_URL'] ?? 'http://10.0.2.2:4000'
 
@@ -16,6 +17,10 @@ export const api = createApiClient({
   onUpgradeRequired: forceHardUpdate,
   onSessionReplaced: handleSessionReplaced,
 })
+
+// The phone's make (lowercase, as the native pinger reports it), so the server can keep a problem brand off the native pinger when it hands out the ping token.
+const deviceBrand = (Device.manufacturer ?? Device.brand ?? '').toLowerCase().slice(0, 40)
+if (deviceBrand) api.interceptors.request.use((cfg) => { cfg.headers['X-Device-Brand'] = deviceBrand; return cfg })
 
 // An account that is suspended or banned answers 403 with its own code. Record it so the app moves to the status
 // screen (see useStandingSync) instead of showing a generic error on whatever the driver was doing.

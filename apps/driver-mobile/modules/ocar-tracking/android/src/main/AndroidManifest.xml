@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The pinger runs inside expo-location's foreground service and uses the location permissions the app already declares; nothing new is requested here. -->
+</manifest>

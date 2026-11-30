@@ -53,6 +53,9 @@ const BOUNDS: Record<string, ConfigBounds> = {
   // Idle driver sweep (cleanup worker). Pause: how long a driver may be silent before they stop getting offers. Offline: before the session ends.
   driver_idle_pause_seconds:        { min: 30, max: 900 },
   driver_idle_offline_minutes:      { min: 5, max: 240 },
+  // Native pinger cohort share, and how long a silent (paused) driver can still be matched and pushed an offer.
+  native_pinger_percent:            { min: 0, max: 100 },
+  driver_match_grace_seconds:       { min: 60, max: 900 },
   // Most stops a city ride may have; the global ceiling (MAX_STOPS_PER_RIDE) is 3, so a higher value would only be ignored.
   city_ride_max_stops:              { min: 0, max: 3 },
   // GST rates in percent: the commission invoice backs this out of the amount cut, so a typo like 180 would invoice the wrong tax on every driver.
@@ -91,6 +94,8 @@ const ALLOWED_VALUES: Record<string, readonly string[]> = {
   city_rides_enabled: ['true', 'false'],
   // Read as on only when exactly 'true': a typo must be refused, not left looking like an enabled kill switch.
   trip_share_enabled: ['true', 'false'],
+  // Read as on only when exactly 'true': a typo must be refused, not left looking like an enabled kill switch.
+  native_pinger_enabled: ['true', 'false'],
   // Anything else would silently read as off.
   verification_mode: ['off', 'shadow', 'flag', 'block'],
   // Read as on only when exactly 'true'; a typo must be refused, not left looking like an enabled re-check.
@@ -147,10 +152,17 @@ export function getConfigBounds(key: string): ConfigBounds | null {
 // City ids the spread engine is on for: empty (off everywhere) or a comma list of ids, no spaces.
 const CITY_LIST_RE = /^(\d+(,\d+)*)?$/
 
+// Driver ids (force/deny lists) and phone brands: a typo here would silently put the wrong drivers on or off the pinger.
+const ID_LIST_RE = /^(\d+(,\d+)*)?$/
+const BRAND_LIST_RE = /^([a-z0-9][a-z0-9 _-]*(,[a-z0-9][a-z0-9 _-]*)*)?$/
+
 export function validateConfigBounds(key: string, value: string): string | null {
   const allowed = ALLOWED_VALUES[key]
   if (allowed && !allowed.includes(value)) return `value must be one of: ${allowed.join(', ')}`
   if (key === 'dispatch_spread_city_ids' && !CITY_LIST_RE.test(value)) return 'value must be empty or city ids separated by commas, e.g. 1,2'
+  if ((key === 'native_pinger_force_driver_ids' || key === 'native_pinger_deny_driver_ids') && !ID_LIST_RE.test(value)) return 'value must be empty or driver ids separated by commas, e.g. 12,40'
+  if (key === 'native_pinger_brands_off' && !BRAND_LIST_RE.test(value)) return 'value must be empty or lowercase brands separated by commas, e.g. xiaomi,vivo'
+  if (key === 'native_pinger_min_version' && !VERSION_VALUE_RE.test(value)) return 'value must look like 1.2.3'
   if (VERSION_KEY_RE.test(key) && !VERSION_VALUE_RE.test(value)) return 'value must look like 1.2.3'
 
   if (key === 'kyc_banner_base_url' && value !== '' && !/^https:\/\/[^\s/]+\.[^\s/]+(\/[^\s]*)?[^\s/]$/.test(value)) return 'must be empty or a public https folder link with no trailing slash'

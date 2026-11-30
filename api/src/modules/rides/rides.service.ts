@@ -5,7 +5,7 @@ import { AppErrors } from '@/constants/errors'
 import { requirePersonName, cleanPersonName } from '@/lib/person-name'
 import { client as redis } from '@/db/redis'
 import { withTimeout } from '@/lib/with-timeout'
-import { startOtpKey, endOtpKey, activeRideByDriverKey, rideAckKey, driverHeartbeatKey, driverHeartbeatThrottleKey, driverSweepPausedKey } from '@/constants/redis-keys'
+import { startOtpKey, endOtpKey, activeRideByDriverKey, rideAckKey, driverHeartbeatKey, driverHeartbeatThrottleKey, driverSweepPausedKey, pingOnlineSessionKey } from '@/constants/redis-keys'
 import { getPresignedUrl } from '@/lib/storage'
 import crypto from 'crypto'
 import { config } from '@/config'
@@ -348,6 +348,8 @@ export async function goOffline(driverId: bigint, reason = 'driver_choice') {
   if (!session) return null
 
   await repo.endSession(BigInt(session.id), reason)
+  // A native ping still carrying this session's token must now get 409, not pass on the 30 s cached id.
+  await withTimeout(redis.del(pingOnlineSessionKey(driverId.toString()))).catch(() => undefined)
   await deactivateReturnCabRoutes(BigInt(session.id))
 
   await pool.query(
@@ -494,6 +496,25 @@ async function recordHeartbeat(driverId: bigint, sessionId: bigint): Promise<'ok
   return 'ok'
 }
 
+/** The driver's ride in progress ('' when none), cached for ACTIVE_RIDE_CACHE_TTL_SEC. A slow or down Redis falls through to the database instead of failing the ping. */
+async function activeRideIdForDriver(driverId: bigint): Promise<string> {
+  const activeRideCacheKey = activeRideByDriverKey(driverId.toString())
+  let rideId = await withTimeout(redis.get(activeRideCacheKey)).catch(() => null)
+  if (rideId === null) {
+    const activeRideRes = await pool.query<{ id: string }>(
+      `SELECT id::text FROM rides WHERE driver_id = $1 AND status IN ('accepted','driver_arrived','in_progress','returning') LIMIT 1`,
+      [driverId]
+    )
+    rideId = activeRideRes.rows[0]?.id ?? ''
+    await withTimeout(redis.set(activeRideCacheKey, rideId, 'EX', ACTIVE_RIDE_CACHE_TTL_SEC)).catch(() => undefined)
+  }
+  return rideId
+}
+
+export async function driverHasActiveRide(driverId: bigint): Promise<boolean> {
+  return (await activeRideIdForDriver(driverId)) !== ''
+}
+
 export async function updateLocation(driverId: bigint, data: {
   sessionId: bigint
   lat: number
@@ -537,17 +558,7 @@ export async function updateLocation(driverId: bigint, data: {
   // being tracked even if its session was ended (goOffline has no active-ride guard), and cached because this
   // runs on every GPS ping (~3 s per online driver): worst case a status change (accept/complete/cancel) takes up
   // to ACTIVE_RIDE_CACHE_TTL_SEC to be reflected, which only delays/extends live tracking by that long.
-  const activeRideCacheKey = activeRideByDriverKey(driverKey)
-  // Cache only: a slow/down Redis falls through to the DB query instead of failing the GPS ping.
-  let rideId = await withTimeout(redis.get(activeRideCacheKey)).catch(() => null)
-  if (rideId === null) {
-    const activeRideRes = await pool.query<{ id: string }>(
-      `SELECT id::text FROM rides WHERE driver_id = $1 AND status IN ('accepted','driver_arrived','in_progress','returning') LIMIT 1`,
-      [driverId]
-    )
-    rideId = activeRideRes.rows[0]?.id ?? ''
-    await withTimeout(redis.set(activeRideCacheKey, rideId, 'EX', ACTIVE_RIDE_CACHE_TTL_SEC)).catch(() => undefined)
-  }
+  const rideId = await activeRideIdForDriver(driverId)
 
   if (upserted.ended && !rideId) {
     // The server already ended this session (stale-heartbeat sweep) but the phone is still pinging it and showing

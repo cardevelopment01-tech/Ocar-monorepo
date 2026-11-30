@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const poolQuery = vi.fn()
 vi.mock('@/db/client', () => ({ pool: { query: (...args: unknown[]) => poolQuery(...args) } }))
 
+vi.mock('@/lib/system-config', () => ({ getConfigValue: async (_k: string, fallback: string) => fallback }))
+
 import { findNearbyDrivers, findReturnCabDrivers } from '@/modules/rides/rides.repository'
 
 describe('driver-matching queries — wallet balance gate', () => {

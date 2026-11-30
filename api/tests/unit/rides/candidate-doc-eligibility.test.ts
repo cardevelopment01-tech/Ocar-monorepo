@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/db/client', () => ({ pool: { query: vi.fn() } }))
 
 import { pool } from '@/db/client'
+vi.mock('@/lib/system-config', () => ({ getConfigValue: async (_k: string, fallback: string) => fallback }))
 import { findNearbyDrivers, findReturnCabDrivers } from '@/modules/rides/rides.repository'
 
 function lastSql(): string {

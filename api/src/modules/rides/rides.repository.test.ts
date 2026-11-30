@@ -14,6 +14,8 @@ vi.mock('@/db/redis', () => ({
   client: { del: vi.fn().mockResolvedValue(1) },
 }))
 
+vi.mock('@/lib/system-config', () => ({ getConfigValue: async (_k: string, fallback: string) => fallback }))
+
 import { getEligibleDriverCategoryIds, findNearbyDrivers, findStaleOnlineDrivers, findReturnCabDrivers, getCategoryDisplayName, getRideById, getRideCoreById, getRideCoreForDriverAction, getActiveRideForDriver } from './rides.repository'
 
 describe('getActiveRideForDriver', () => {

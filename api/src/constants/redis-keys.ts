@@ -6,6 +6,8 @@ export const driverHeartbeatThrottleKey = (driverId: string): string => `driver:
 /** Set by the idle sweep when IT paused a driver (value = session id), so a later heartbeat can resume them after a network blip. A pause the
  *  driver chose never sets it, so a heartbeat never overrides a deliberate pause. */
 export const driverSweepPausedKey = (driverId: string): string => `driver:sweep-paused:${driverId}`
+/** The driver's current online session id as the ping route sees it (30 s copy). Written when a ping token is minted, dropped on go-offline. */
+export const pingOnlineSessionKey = (driverId: string): string => `ping:onl:${driverId}`
 
 /** One "you are paused" nudge per online session per window, so a driver whose phone flaps is not buzzed every minute. */
 export const driverIdleNudgeKey = (sessionId: string): string => `driver:idle-nudge:${sessionId}`

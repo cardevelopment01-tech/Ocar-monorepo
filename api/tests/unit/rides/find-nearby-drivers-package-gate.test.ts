@@ -5,6 +5,7 @@ vi.mock('@/db/client', () => ({
   pool: { query: (...args: unknown[]) => poolQuery(...args) },
 }))
 
+vi.mock('@/lib/system-config', () => ({ getConfigValue: async (_k: string, fallback: string) => fallback }))
 import { findNearbyDrivers } from '@/modules/rides/rides.repository'
 
 describe('findNearbyDrivers — package-mode city gate', () => {

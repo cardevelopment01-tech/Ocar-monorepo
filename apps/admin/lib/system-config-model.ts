@@ -75,6 +75,14 @@ const META: Record<string, Meta> = {
   driver_idle_pause_seconds:        { group: 'drivers', title: 'Pause a silent driver after', help: 'A driver whose app has gone quiet stops getting ride offers after this long. They resume on their own when the app is heard from again.', suffix: ' seconds' },
   driver_idle_offline_minutes:      { group: 'drivers', title: 'End a silent driver’s session after', help: 'A driver silent for this long is taken offline and told so. Must be longer than the pause period (it is raised to pause + 1 minute if not).', suffix: ' minutes' },
 
+  native_pinger_enabled:   { group: 'drivers', kind: 'switch', title: 'Native pinger', help: 'Master switch for the native keep-alive in the driver app. Off: no driver is put on it and any already on it falls back to the normal path on its next ping. Off until switched on.', critical: true },
+  native_pinger_percent:   { group: 'drivers', kind: 'number', title: 'Native pinger share of drivers', help: 'Share of drivers put on the native pinger, always the same drivers. Needs the master switch on. 0 = nobody.', suffix: '%', critical: true },
+  native_pinger_min_version: { group: 'drivers', kind: 'text', title: 'Native pinger minimum app version', help: 'Lowest driver app version that may use it, like 1.6.0.' },
+  native_pinger_brands_off: { group: 'drivers', kind: 'text', title: 'Phone brands kept off it', help: 'Lowercase brands separated by commas, e.g. xiaomi,vivo. Empty keeps none off.' },
+  native_pinger_force_driver_ids: { group: 'drivers', kind: 'text', title: 'Drivers always on it (test phones)', help: 'Driver ids separated by commas. Still needs the master switch on.' },
+  native_pinger_deny_driver_ids:  { group: 'drivers', kind: 'text', title: 'Drivers never on it', help: 'Driver ids separated by commas. Wins over everything else.' },
+  driver_match_grace_seconds: { group: 'drivers', kind: 'number', title: 'Keep matching a silent driver for', help: 'After a driver is paused for silence they can still be sent ride offers for this long. Raise it only while watching accept times.', suffix: ' seconds' },
+
   cashback_ride_percent:   { group: 'rewards', title: 'Cashback per ride', help: 'Cashback credited to riders on each completed ride.', suffix: '%' },
   cashback_expiry_days:    { group: 'rewards', title: 'Cashback expiry', help: 'Days before unused cashback credits expire.', suffix: ' days' },
   referral_referrer_bonus: { group: 'rewards', title: 'Referrer bonus', help: 'Credited to the existing user when their referral takes a first ride.', prefix: '₹' },
