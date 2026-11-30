@@ -35,6 +35,7 @@ import { useResumeGapTelemetry } from '@/features/diagnostics/useResumeGapTeleme
 // unconditionally at app startup, since Android can invoke the task in a headless
 // JS instance after the app process was killed (see backgroundTask.ts).
 import '@/services/location/backgroundTask'
+import { wirePinger } from '@/features/go-online/pingerWiring'
 import { API_URL } from '@/services/api'
 import logoMarkImage from '../../assets/brand/logo-mark.png'
 
@@ -65,6 +66,7 @@ function RootLayout() {
   useWarmSpeech()
   useSessionSyncListener()
   useSessionResync()
+  useEffect(() => { wirePinger() }, [])
   usePushNotificationRouting()
   usePushRegistration()
   useStandingSync()

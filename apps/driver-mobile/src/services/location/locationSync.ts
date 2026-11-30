@@ -1,5 +1,6 @@
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
 import { readPersistedSessionId, clearPersistedSessionId } from './persistedSession'
+import { nativeIsCovering } from '@/services/pinger/pingerBridge'
 
 // The in-memory session id, or (in a bare background process after the app was killed, before the session is re-derived) the one on disk.
 async function resolveSessionId(): Promise<string | null> {
@@ -73,6 +74,8 @@ let nextHeartbeatAtMs = 0
 
 // `deps` is for tests only; the app resolves the socket and API lazily (see the file header).
 export async function emitHeartbeat(nowMs: number = Date.now(), deps?: HeartbeatDeps): Promise<void> {
+  // The native pinger is healthy and sending the heartbeat itself (tests pass deps and always exercise the JS path).
+  if (!deps && nativeIsCovering()) return
   const sessionId = await resolveSessionId()
   if (!sessionId) return
   if (nowMs - lastHeartbeatAtMs < HEARTBEAT_MIN_INTERVAL_MS || nowMs < nextHeartbeatAtMs) return

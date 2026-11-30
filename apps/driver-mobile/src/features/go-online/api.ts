@@ -3,6 +3,7 @@ import { api } from '@/services/api'
 import { sharedGet } from '@/services/api/sharedGet'
 import type { City, DocumentGateStatus, DriverSession, VehicleInfo, WalletInfo } from './types'
 import { describeDocIssues, type DocIssue } from './docIssues'
+import { setPingToken } from '@/services/pinger/pingerBridge'
 
 export async function fetchMyVehicle(): Promise<VehicleInfo | null> {
   const data = await sharedGet<{ vehicle: unknown }>('/api/v1/drivers/onboarding/vehicle-info')
@@ -59,6 +60,8 @@ async function loadDocumentGateStatus(): Promise<DocumentGateStatus> {
 // not silently treated the same as "no session" (Eng review finding).
 export async function fetchCurrentSession(): Promise<DriverSession | null> {
   const res = await api.get('/api/v1/rides/sessions/current')
+  // Only a driver in the native-pinger cohort gets a ping_token; anyone else (or a session that ended) clears it.
+  setPingToken((res.data as { ping_token?: string } | null)?.ping_token)
   return res.data ? camelizeKeys<DriverSession>(res.data) : null
 }
 
@@ -81,6 +84,7 @@ export async function goOnline(input: {
   }
   if (input.destinationCityId !== undefined) body['destinationCityId'] = input.destinationCityId
   const res = await api.post('/api/v1/rides/sessions/online', body)
+  setPingToken((res.data as { ping_token?: string } | null)?.ping_token)
   track('go_online')
   return camelizeKeys<DriverSession>(res.data)
 }

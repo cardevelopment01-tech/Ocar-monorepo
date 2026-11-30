@@ -5,6 +5,7 @@ import { useDriverPositionStore } from './driverPositionStore'
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
 import { isAccurateEnough, shouldSendLivePosition, trackingProfileForRideState } from './locationPolicy'
 import { trail, type TrailFix } from './trailBuffer'
+import { nativeIsCovering, pingerTrackingStarted, pingerTrackingStopped } from '@/services/pinger/pingerBridge'
 
 export const LOCATION_TASK_NAME = 'ocar-background-location-spike'
 
@@ -41,7 +42,9 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
 
     // Real backend sync (Days 8-10) -- no-ops if the driver isn't online
     // (emitLocationTick reads the current sessionId itself).
-    void emitLocationTick({
+    if (!onRide && nativeIsCovering()) {
+      // The native pinger is healthy and sending the idle position itself: JS only updates the map marker and the rest of the app.
+    } else void emitLocationTick({
       lat: latest.coords.latitude,
       lng: latest.coords.longitude,
       ...(latest.coords.heading != null ? { heading: latest.coords.heading } : {}),
@@ -123,6 +126,8 @@ export async function startBackgroundTracking(): Promise<void> {
     return
   }
   ensureRideIntervalSubscription()
+  // Tracking is up: the native pinger (when this driver has a ping token) starts under the same foreground service.
+  pingerTrackingStarted()
 }
 
 // For an online driver after a process restart. Always (re)starts the task rather than trusting
@@ -135,6 +140,7 @@ export async function ensureBackgroundTracking(): Promise<void> {
 }
 
 export async function stopBackgroundTracking(): Promise<void> {
+  pingerTrackingStopped()
   unsubscribeActiveRide?.()
   unsubscribeActiveRide = null
   currentProfileKey = null
