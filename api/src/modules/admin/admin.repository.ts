@@ -1524,6 +1524,72 @@ export async function updateModel(
 
 // ─── Fleet ────────────────────────────────────────────────────────────────────
 
+export interface FleetReportFilters {
+  status?: string;
+  categoryId?: number;
+  cityId?: number;
+  /** Part of a cab number or of the driver's phone. */
+  search?: string;
+  /** YYYY-MM-DD: only cabs with at least one document running out on or before this day (already expired included). */
+  expiringBy?: string;
+}
+
+/**
+ * The fleet report download: one row per cab with its city and the dates the office tracks. Expiry dates are the
+ * admin-verified ones (verified_valid_until) of approved or expired documents; a pending upload's claimed date is not a fact yet.
+ */
+export async function listFleetReport(f: FleetReportFilters, limit: number): Promise<Record<string, unknown>[]> {
+  const params: unknown[] = [];
+  const where: string[] = [];
+  const add = (sql: (p: string) => string, v: unknown) => { params.push(v); where.push(sql(`$${params.length}`)); };
+  if (f.status) add((p) => `dv.status = ${p}::vehicle_state`, f.status);
+  if (f.categoryId !== undefined) add((p) => `dv.category_id = ${p}`, f.categoryId);
+  if (f.cityId !== undefined) add((p) => `d.city_id = ${p}`, f.cityId);
+  if (f.search) {
+    const plate = f.search.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const digits = f.search.replace(/\D/g, "");
+    const parts: string[] = [];
+    if (plate) { params.push(`%${plate}%`); parts.push(`regexp_replace(upper(dv.number_plate), '[^A-Z0-9]', '', 'g') LIKE $${params.length}`); }
+    if (digits.length >= 4) { params.push(`%${digits}%`); parts.push(`d.phone LIKE $${params.length}`); }
+    if (parts.length) where.push(`(${parts.join(" OR ")})`);
+  }
+  if (f.expiringBy) {
+    add((p) => `LEAST(dl.until, vd.rc_until, vd.insurance_until, vd.permit_until, vd.fitness_until, vd.puc_until) <= ${p}::date`, f.expiringBy);
+  }
+  params.push(limit);
+  const res = await pool.query(
+    `SELECT dv.number_plate, dv.vehicle_name, vb.name AS brand, vc.display_name AS category, dv.status, dv.is_primary,
+            c.name AS city_name, d.code AS driver_code, d.full_name AS driver_name, d.phone AS driver_phone, d.status AS driver_status,
+            vd.rc_until, vd.insurance_until, vd.permit_until, vd.fitness_until, vd.puc_until, dl.until AS licence_until,
+            dv.created_at, d.created_at AS driver_joined_at, d.approved_at AS driver_approved_at, lr.at AS last_ride_at
+     FROM driver_vehicles dv
+     JOIN drivers d ON d.id = dv.driver_id
+     LEFT JOIN cities c ON c.id = d.city_id
+     LEFT JOIN vehicle_categories vc ON vc.id = dv.category_id
+     LEFT JOIN vehicle_brands vb ON vb.id = dv.brand_id
+     LEFT JOIN LATERAL (
+       SELECT max(verified_valid_until) FILTER (WHERE doc_type LIKE 'vehicle_rc%') AS rc_until,
+              max(verified_valid_until) FILTER (WHERE doc_type = 'insurance') AS insurance_until,
+              max(verified_valid_until) FILTER (WHERE doc_type = 'permit') AS permit_until,
+              max(verified_valid_until) FILTER (WHERE doc_type = 'fitness_cert') AS fitness_until,
+              max(verified_valid_until) FILTER (WHERE doc_type = 'pollution_cert') AS puc_until
+       FROM driver_vehicle_documents WHERE vehicle_id = dv.id AND status IN ('approved', 'expired')
+     ) vd ON true
+     LEFT JOIN LATERAL (
+       SELECT max(verified_valid_until) AS until FROM driver_documents
+       WHERE driver_id = d.id AND doc_type::text LIKE 'driving_license%' AND status IN ('approved', 'expired')
+     ) dl ON true
+     LEFT JOIN LATERAL (
+       SELECT max(completed_at) AS at FROM rides WHERE driver_id = d.id AND status = 'completed'
+     ) lr ON true
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+     ORDER BY dv.created_at DESC
+     LIMIT $${params.length}`,
+    params,
+  );
+  return res.rows;
+}
+
 export async function listFleet(status?: string): Promise<FleetVehicle[]> {
   const params: unknown[] = [];
   const where = status ? (params.push(status), "WHERE dv.status = $1") : "";
