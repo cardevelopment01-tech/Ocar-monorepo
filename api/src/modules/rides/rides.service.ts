@@ -62,7 +62,7 @@ import {
   getDriverWallet,
   getMinWalletBalance,
 } from '@/modules/payments/payments.service'
-import { notifyRidePaymentFailed, notifyAllAdmins, notifyOwner, notifyDriverLowWalletBalance, notifyRideEvent } from '@/modules/notifications/notifications.service'
+import { notifyRidePaymentFailed, notifyAllAdmins, notifyOwner, notifyDriverLowWalletBalance, notifyRideEvent, sendRideRequestGonePush } from '@/modules/notifications/notifications.service'
 import { consumePackageBalance } from '@/modules/packages/packages.service'
 import { renderTemplate } from '@/modules/notifications/templates.service'
 import { tripWindowFields, withTripWindow } from '@/lib/trip-window'
@@ -1227,6 +1227,10 @@ export async function createBooking(userId: bigint, data: BookingRequest) {
 // no error surfaced) since the local UI has already dismissed the card.
 export async function declineRide(driverId: bigint, rideId: bigint): Promise<void> {
   await repo.declineAssignment(rideId, driverId)
+  // The driver has answered: stop the 4 s re-send of this request to them, and silence (or prevent) the loud push ring for it. A push that
+  // was already ringing a locked phone is swapped for the silent one; one not yet sent never goes out (sendRideRequestGonePush marks it gone).
+  void redis.del(rideAckKey(rideId.toString(), driverId.toString())).catch(() => {})
+  void sendRideRequestGonePush(rideId.toString(), [driverId.toString()], 'declined').catch((err: unknown) => log.error({ err, rideId }, 'decline gone push failed'))
   await promoteNextRoundIfIdle(rideId).catch((err: unknown) => log.error({ err, rideId }, 'promote next round failed'))
 }
 
