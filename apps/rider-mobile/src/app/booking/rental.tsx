@@ -23,6 +23,7 @@ import { CouponLine } from '@/features/offers/CouponLine'
 import { OfferSheet } from '@/features/offers/OfferSheet'
 import { PriceChangedBanner } from '@/features/offers/PriceChangedBanner'
 import { useOfferPreview } from '@/features/offers/useOfferPreview'
+import { extraRateLabel } from '@/features/booking/rateLabel'
 import { bookAmount, bookingOfferFields, formatRupees, type CouponLineState, couponLineState, parseOfferNotApplicable, parsePriceChanged, priceChangedMessage, rentalPreviewRequest } from '@/features/offers/offerModel'
 
 // Luxury and Luxury Van are ordinary rows in the list; they only carry a small gold Premium chip after the seat count.
@@ -395,7 +396,7 @@ export default function RentalScreen() {
                             <View style={styles.incSep} />
                             <View style={styles.incCol}>
                               <Text style={styles.incLabel}>After that</Text>
-                              <Text style={[styles.incValue, { color: h.tealText }]}>{`${formatRupees(selectedPkg.extraPerKm)}/km · ${formatRupees(selectedPkg.extraPerMin)}/min`}</Text>
+                              <Text style={[styles.incValue, { color: h.tealText }]}>{extraRateLabel(selectedPkg)}</Text>
                             </View>
                           </View>
                           {estimate != null && estimate.surgeMultiplier > 1 ? (
