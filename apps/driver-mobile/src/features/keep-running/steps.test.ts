@@ -20,6 +20,10 @@ describe('keepRunningGuide', () => {
     expect(keepRunningGuide('samsung').steps.join(' ')).toContain('Never sleeping apps')
     expect(keepRunningGuide('HONOR').title).toContain('Huawei')
   })
+  it('tells Xiaomi, Oppo family and Vivo phones to lock the Ocar card in recent apps, and nobody else', () => {
+    for (const brand of ['Xiaomi', 'POCO', 'realme', 'OnePlus', 'vivo', 'iQOO']) expect(keepRunningGuide(brand).steps.join(' ')).toContain('Lock Ocar in recent apps')
+    for (const brand of ['samsung', 'HONOR', 'Google', null]) expect(keepRunningGuide(brand).steps.join(' ')).not.toContain('Lock Ocar in recent apps')
+  })
   it('an unknown or missing brand gets just the common step', () => {
     expect(keepRunningGuide('Google')).toEqual({ title: 'Your phone', steps: [expect.stringContaining('Unrestricted')] })
     expect(keepRunningGuide(null).steps).toHaveLength(1)
