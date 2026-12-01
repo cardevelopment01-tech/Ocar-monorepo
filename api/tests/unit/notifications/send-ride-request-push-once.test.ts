@@ -162,6 +162,25 @@ describe('sendRideRequestGonePush — silence the ring on drivers who were pushe
     sendSpy.mockRestore()
   })
 
+  // Value: protects=a driver who declines (or whose push arrives after they already answered in the app) is not rung for 22 s by the
+  // loud push for a request they have finished with; fails_when='declined' is not a reason the gone push accepts, or it is not sent for the
+  // deciding driver only; why_new=the server sent the silent swap only for accepted/cancelled/assigned, never for a decline.
+  it('a decline silences only the driver who declined, with its own reason', async () => {
+    const sendSpy = vi.spyOn(pushProvider, 'sendPush').mockResolvedValue({ invalidTokens: [], successCount: 1, failureCount: 0, transientFailure: false })
+    vi.mocked(getDriverTokensByRideAlert).mockResolvedValue({ v3: ['new-device'], legacy: [] })
+    await sendRideRequestPushOnce('403', '55', 'A', 'B', 20, details)
+    await sendRideRequestPushOnce('403', '66', 'A', 'B', 20, details)
+    sendSpy.mockClear()
+
+    await sendRideRequestGonePush('403', ['55'], 'declined')
+
+    expect(sendSpy).toHaveBeenCalledTimes(1)
+    expect(sendSpy.mock.calls[0]![1]).toMatchObject({ tag: 'ride-403', silent: true, data: { type: 'ride_request_gone', reason: 'declined' } })
+    expect(store.has('ride:gone:403:55')).toBe(true)
+    expect(store.has('ride:gone:403:66')).toBe(false) // driver 66 is still being offered the ride
+    sendSpy.mockRestore()
+  })
+
   it('a failure for one driver never throws or blocks the others', async () => {
     store.set('ride-push-sent:x', '1')
     vi.mocked(getDriverTokensByRideAlert).mockRejectedValue(new Error('db'))

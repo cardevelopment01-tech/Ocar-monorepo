@@ -59,9 +59,10 @@ export function rideRequestPushText(pickup: string, drop: string, d: RideRequest
 ${pickup} → ${drop}` }
 }
 
-export type RideRequestGoneReason = 'accepted' | 'cancelled' | 'assigned'
+export type RideRequestGoneReason = 'accepted' | 'cancelled' | 'assigned' | 'declined'
 
 const GONE_TEXT: Record<RideRequestGoneReason, string> = {
+  declined: 'You declined this ride.',
   accepted: 'Another driver accepted this ride.',
   cancelled: 'The rider cancelled this ride.',
   assigned: 'This ride was assigned to another driver.',
