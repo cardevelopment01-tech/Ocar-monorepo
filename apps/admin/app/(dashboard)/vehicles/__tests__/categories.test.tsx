@@ -43,10 +43,10 @@ async function openAddDialog() {
 
 describe('Add category dialog', () => {
   it('shows why a save was refused, so a duplicate slug is not retried blindly', async () => {
-    api.create.mockRejectedValue(refused(409, { error: 'A category with this slug already exists.', code: 'DUPLICATE_ENTRY' }))
+    api.create.mockRejectedValue(refused(409, { error: 'Already exists', code: 'DUPLICATE_ENTRY' }))
     const user = await openAddDialog()
     await user.click(screen.getByRole('button', { name: 'Add Category' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('A category with this slug already exists.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Another category already uses this slug. Choose a different one.')
   })
 
   it('falls back to a plain line when the server sent no reason', async () => {
@@ -67,12 +67,90 @@ describe('Add category dialog', () => {
     const user = await openAddDialog()
     const [slug, name] = screen.getAllByRole('textbox')
     await user.type(slug!, 'luxury van')
+    expect(slug).toHaveValue('luxury_van')
     await user.type(name!, 'Luxury Van')
     const [seats, bags] = screen.getAllByRole('spinbutton')
     await user.clear(seats!); await user.type(seats!, '17')
     await user.clear(bags!); await user.type(bags!, '12')
     await user.click(screen.getByRole('button', { name: 'Add Category' }))
-    await waitFor(() => expect(api.create).toHaveBeenCalledWith({ slug: 'luxury-van', display_name: 'Luxury Van', max_passengers: 17, luggage_capacity: 12, is_active: true }))
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith({ slug: 'luxury_van', display_name: 'Luxury Van', max_passengers: 17, luggage_capacity: 12, is_active: true }))
     expect(await screen.findByText('Luxury Van')).toBeInTheDocument()
+  })
+})
+
+describe('Edit category dialog: renaming a slug', () => {
+  const luxuryVan = { ...category, id: '8', slug: 'luxury-van', display_name: 'Luxury Van', max_passengers: 16, luggage_capacity: 12 }
+
+  async function openEditDialog() {
+    api.list.mockResolvedValue([luxuryVan])
+    const user = userEvent.setup()
+    render(<VehiclesPage />)
+    await screen.findByText('Luxury Van')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    return user
+  }
+
+  it('lets the admin change luxury-van to luxury_van, sending only the slug that changed and keeping the real seats and bags', async () => {
+    api.update.mockResolvedValue({ ...luxuryVan, slug: 'luxury_van' })
+    const user = await openEditDialog()
+    const [slug] = screen.getAllByRole('textbox')
+    expect(slug).not.toHaveAttribute('readonly')
+    await user.clear(slug!)
+    await user.type(slug!, 'Luxury Van')
+    expect(slug).toHaveValue('luxury_van')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('8', { slug: 'luxury_van', display_name: 'Luxury Van', max_passengers: 16, luggage_capacity: 12, is_active: true }))
+    expect(await screen.findByText('luxury_van')).toBeInTheDocument()
+  })
+
+  it('does not send a slug when only another field changed', async () => {
+    api.update.mockResolvedValue(luxuryVan)
+    const user = await openEditDialog()
+    const [, name] = screen.getAllByRole('textbox')
+    await user.type(name!, ' XL')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
+    expect(api.update.mock.calls[0]![1]).not.toHaveProperty('slug')
+  })
+
+  it('says another category already uses the slug, instead of a bare "Already exists"', async () => {
+    api.update.mockRejectedValue(refused(409, { error: 'Already exists', code: 'DUPLICATE_ENTRY' }))
+    const user = await openEditDialog()
+    const [slug] = screen.getAllByRole('textbox')
+    await user.clear(slug!)
+    await user.type(slug!, 'van')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Another category already uses this slug')
+  })
+
+  it('warns that the rider app picks pictures by slug', async () => {
+    await openEditDialog()
+    expect(screen.getByText(/picks a vehicle picture by slug/)).toBeInTheDocument()
+  })
+})
+
+describe('Edit category dialog: built-in categories and tidy slugs', () => {
+  const autoRickshaw = { ...category, id: '7', slug: 'auto_rickshaw', display_name: 'Auto Rickshaw', max_passengers: 3, luggage_capacity: 2 }
+
+  it('locks the slug of a built-in category, whose slug the pricing and dispatch rules read', async () => {
+    api.list.mockResolvedValue([autoRickshaw])
+    const user = userEvent.setup()
+    render(<VehiclesPage />)
+    await screen.findByText('Auto Rickshaw')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const [slug] = screen.getAllByRole('textbox')
+    expect(slug).toHaveAttribute('readonly')
+    expect(screen.getByText('Slug (built-in, cannot change)')).toBeInTheDocument()
+  })
+
+  it('removes a stray trailing space or underscore on save, so Luxury Van is never saved as luxury_van_', async () => {
+    api.create.mockResolvedValue({ ...category, id: '9', slug: 'luxury_van', display_name: 'Luxury Van' })
+    const user = await openAddDialog()
+    const [slug, name] = screen.getAllByRole('textbox')
+    await user.type(slug!, 'luxury van ')
+    expect(slug).toHaveValue('luxury_van_')
+    await user.type(name!, 'Luxury Van')
+    await user.click(screen.getByRole('button', { name: 'Add Category' }))
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ slug: 'luxury_van' })))
   })
 })

@@ -5,6 +5,8 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { motion, AnimatePresence } from 'framer-motion'
 import { pricingApi, type RateCard, type SurgeEvent, type RateCardHistoryRow } from '@/lib/pricing-api'
 import { cityApi, type AdminCity } from '@/lib/city-api'
+import { vehicleCategoryApi, type VehicleCategory } from '@/lib/vehicle-api'
+import { categoryChoices, orderCategorySlugs } from '@/lib/rate-card-categories'
 import { SkeletonRows, inputCls, labelCls } from './shared'
 import RentalPackagesTab from './RentalPackagesTab'
 import SurgeTab from './SurgeTab'
@@ -19,7 +21,6 @@ import { cardMode, earnsNightAllowanceMode, MODE_LABEL, MODE_ORDER, isRentalCard
 // A card's "mode" is its ride type, except a one-way card with trip mode city, which is the City Ride card (see lib/rate-card-mode).
 const RIDE_TYPE_LABEL = MODE_LABEL
 
-const CATEGORY_ORDER_ITEMS = ['hatchback', 'sedan', 'suv', 'luxury', 'van', 'auto_rickshaw']
 const RIDE_TYPE_ORDER = MODE_ORDER
 
 function fmt(v: string | null): string {
@@ -47,7 +48,7 @@ function buildEffectiveRows(cards: RateCard[], selectedCityId: number | null): R
   for (const c of cards) (bySlug[c.category_slug] ??= []).push(c)
 
   const result: Record<string, EffectiveRow[]> = {}
-  for (const slug of CATEGORY_ORDER_ITEMS) {
+  for (const slug of orderCategorySlugs(Object.keys(bySlug))) {
     const rows = bySlug[slug] ?? []
     const globalRows = rows
       .filter(c => c.city_id === null)
@@ -424,6 +425,8 @@ export default function RateCardsPage() {
   const [surges,  setSurges]  = useState<SurgeEvent[]>([])
   const [cities,  setCities]  = useState<AdminCity[]>([])
   const [history, setHistory] = useState<RateCardHistoryRow[]>([])
+  const [allCategories, setAllCategories] = useState<VehicleCategory[]>([])
+  const [categoriesFailed, setCategoriesFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState('')
   const [retry,   setRetry]   = useState(0)
@@ -432,12 +435,14 @@ export default function RateCardsPage() {
   const [successMsg,  setSuccessMsg]  = useState<string | null>(null)
 
   const fetchAll = useCallback(async () => {
-    setLoading(true); setError('')
+    setLoading(true); setError(''); setCategoriesFailed(false)
     try {
-      const [c, s, ci, h] = await Promise.all([
+      const [c, s, ci, h, cats] = await Promise.all([
         pricingApi.getRateCards(), pricingApi.getSurgeEvents(), cityApi.list(), pricingApi.getRateCardHistory(),
+        // Every category, so a new one can get its first rate card. If this list cannot load, the dialogs fall back to categories that already have pricing.
+        vehicleCategoryApi.list().catch(() => { setCategoriesFailed(true); return [] as VehicleCategory[] }),
       ])
-      setCards(c.filter(x => !isRentalCard(x))); setSurges(s); setCities(ci); setHistory(h)
+      setCards(c.filter(x => !isRentalCard(x))); setSurges(s); setCities(ci); setHistory(h); setAllCategories(cats)
     } catch { setError('Failed to load pricing data.') }
     finally { setLoading(false) }
   }, [])
@@ -462,8 +467,8 @@ export default function RateCardsPage() {
   }
 
   const categoryOptions = useMemo(
-    () => [...new Map(cards.map(c => [c.category_id, { id: c.category_id, slug: c.category_slug, display_name: c.category_name }])).values()],
-    [cards],
+    () => categoryChoices(allCategories, [...new Map(cards.map(c => [c.category_id, { id: c.category_id, slug: c.category_slug, display_name: c.category_name }])).values()]),
+    [cards, allCategories],
   )
   const now = useNow()
   const activeSurges = surges.filter(s => surgeState(s, now) === 'live')
@@ -502,6 +507,12 @@ export default function RateCardsPage() {
           )}
         </div>
       </div>
+
+      {categoriesFailed && (
+        <p role="status" className="text-xs text-warning">
+          The full category list could not be loaded, so a brand-new category may be missing from the Add dialogs. Reload the page to try again.
+        </p>
+      )}
 
       {/* Tab bar */}
       <div className="flex gap-1 border-b border-border-light">
@@ -583,7 +594,7 @@ export default function RateCardsPage() {
                     No rate cards for {selectedCity ? selectedCity.name : 'this view'}.
                   </div>
                 ) : (
-                  CATEGORY_ORDER_ITEMS.map(slug => {
+                  orderCategorySlugs(Object.keys(grouped)).map(slug => {
                     const rows = grouped[slug]
                     if (!rows?.length) return null
                     const catName = rows[0]?.card.category_name ?? slug
@@ -739,7 +750,8 @@ function CreateRateCardDialog({
     try {
       await pricingApi.createRateCard({
         category_id: parseInt(form.category_id, 10), ...modeToCardFields(form.ride_type),
-        city_id: parseInt(form.city_id, 10),
+        // "all" = the default rate every city without its own uses (the server reads an explicit null as that).
+        city_id: form.city_id === 'all' ? null : parseInt(form.city_id, 10),
         rate_per_km: parseFloat(form.rate_per_km), rate_per_min: parseFloat(form.rate_per_min),
         min_fare: parseFloat(form.min_fare),
         return_rate_per_km: form.return_rate_per_km ? parseFloat(form.return_rate_per_km) : null,
@@ -764,7 +776,7 @@ function CreateRateCardDialog({
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
         <button className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary-light border border-primary/20 text-primary text-sm font-semibold hover:bg-primary/10 transition-all duration-150">
-          <Plus size={14} />Add City Rate
+          <Plus size={14} />Add Rate Card
         </button>
       </Dialog.Trigger>
       <AnimatePresence>
@@ -787,9 +799,9 @@ function CreateRateCardDialog({
                 exit={{ opacity: 0, scale: 0.96, x: '-50%', y: '-50%' }}
                 transition={{ type: 'spring', stiffness: 300, damping: 30 }}
               >
-          <Dialog.Title className="text-lg font-bold text-text-primary mb-1">Add City Rate Override</Dialog.Title>
+          <Dialog.Title className="text-lg font-bold text-text-primary mb-1">Add Rate Card</Dialog.Title>
           <Dialog.Description className="text-xs text-text-muted mb-5">
-            Creates a city-specific rate that takes priority over the global default for that city only.
+            Pick a city for a rate that applies to that city only (it takes priority over the default), or All cities for the default every city without its own rate uses. A new vehicle category needs its default first.
           </Dialog.Description>
           <form onSubmit={submit} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
@@ -797,6 +809,7 @@ function CreateRateCardDialog({
                 <label className={labelCls}>City *</label>
                 <select value={form.city_id} onChange={e => set('city_id', e.target.value)} required className={inputCls}>
                   <option value="">Select city…</option>
+                  <option value="all">All cities (the default for any city without its own rate)</option>
                   {cities.filter(c => c.status === 'active').map(c => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
@@ -909,7 +922,7 @@ function CreateRateCardDialog({
               </Dialog.Close>
               <button type="submit" disabled={loading}
                 className="btn-primary flex-1 justify-center disabled:opacity-50 disabled:pointer-events-none">
-                {loading ? 'Creating…' : 'Create Override'}
+                {loading ? 'Creating…' : 'Create Rate Card'}
               </button>
             </div>
           </form>

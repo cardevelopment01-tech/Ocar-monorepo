@@ -10,6 +10,7 @@ import ReasonDialog from '@/components/ui/ReasonDialog'
 import { cn } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/http-errors'
 import { CATEGORY_LUGGAGE_MAX, CATEGORY_SEATS_MAX } from '@/lib/vehicle-limits'
+import { categorySaveError, finalizeCategorySlug, normalizeCategorySlug, PROTECTED_CATEGORY_SLUGS } from '@/lib/category-slug'
 import {
   vehicleCategoryApi, vehicleBrandApi, vehicleModelApi, fleetApi, vehicleDocApi,
   type VehicleCategory, type VehicleBrand, type VehicleModel,
@@ -69,8 +70,10 @@ interface FieldDialogProps {
   loading: boolean; onCancel: () => void; onConfirm: () => void; confirmLabel?: string
   /** The reason the last save failed, shown inside the dialog so the admin is never left guessing. */
   error?: string | null
+  /** A short explanation shown under the fields. */
+  note?: string
 }
-function FieldDialog({ open, title, fields, values, onChange, loading, onCancel, onConfirm, confirmLabel = 'Save', error }: FieldDialogProps) {
+function FieldDialog({ open, title, fields, values, onChange, loading, onCancel, onConfirm, confirmLabel = 'Save', error, note }: FieldDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={v => { if (!v) onCancel() }}>
       <Dialog.Portal>
@@ -97,6 +100,7 @@ function FieldDialog({ open, title, fields, values, onChange, loading, onCancel,
               </div>
             ))}
           </div>
+          {note ? <p className="mt-4 text-xs text-text-muted">{note}</p> : null}
           {error ? <p role="alert" className="mt-4 text-sm text-danger">{error}</p> : null}
           <div className="flex gap-3 justify-end mt-6">
             <button onClick={onCancel} className="px-4 py-2 text-sm border border-border rounded-xl hover:bg-surface-2">Cancel</button>
@@ -193,19 +197,22 @@ function CategoriesTab() {
     setSaving(true); setFormError(null)
     try {
       const created = await vehicleCategoryApi.create({
-        slug: String(formVals.slug), display_name: String(formVals.display_name),
+        slug: finalizeCategorySlug(String(formVals.slug)), display_name: String(formVals.display_name),
         max_passengers: Number(formVals.max_passengers), luggage_capacity: Number(formVals.luggage_capacity), is_active: !!formVals.is_active,
       })
       setData(prev => [...prev, created])
       setAddOpen(false)
-    } catch (err) { setFormError(extractErrorMessage(err, 'Could not add the category.')) } finally { setSaving(false) }
+    } catch (err) { setFormError(categorySaveError(err, 'Could not add the category.')) } finally { setSaving(false) }
   }
 
   async function handleEdit() {
     if (!editTarget) return
     setSaving(true); setFormError(null)
     try {
+      // Only a slug the admin actually typed over is sent; opening Edit on an old hyphenated slug and changing something else must not rename it.
+      const typedSlug = String(formVals.slug)
       const updated = await vehicleCategoryApi.update(editTarget.id, {
+        ...(typedSlug !== editTarget.slug ? { slug: finalizeCategorySlug(typedSlug) } : {}),
         display_name: String(formVals.display_name),
         max_passengers: Number(formVals.max_passengers),
         luggage_capacity: Number(formVals.luggage_capacity),
@@ -213,7 +220,7 @@ function CategoriesTab() {
       })
       setData(prev => prev.map(c => c.id === updated.id ? { ...updated, driver_count: c.driver_count } : c))
       setEditTarget(null)
-    } catch (err) { setFormError(extractErrorMessage(err, 'Could not save the category.')) } finally { setSaving(false) }
+    } catch (err) { setFormError(categorySaveError(err, 'Could not save the category.')) } finally { setSaving(false) }
   }
 
   async function toggleActive(cat: VehicleCategory) {
@@ -272,25 +279,26 @@ function CategoriesTab() {
 
       <FieldDialog open={addOpen} title="Add Category"
         fields={[
-          { key: 'slug', label: 'Slug (lowercase, no spaces)', type: 'text' },
+          { key: 'slug', label: 'Slug (lowercase letters, numbers and _)', type: 'text' },
           { key: 'display_name', label: 'Display Name', type: 'text' },
           { key: 'max_passengers', label: `Seats, 1 to ${CATEGORY_SEATS_MAX} (drivers cannot change)`, type: 'number', min: 1, max: CATEGORY_SEATS_MAX },
           { key: 'luggage_capacity', label: `Luggage bags, 0 to ${CATEGORY_LUGGAGE_MAX} (drivers cannot change)`, type: 'number', min: 0, max: CATEGORY_LUGGAGE_MAX },
           { key: 'is_active', label: 'Active', type: 'toggle' },
         ]}
-        values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: k === 'slug' ? String(v).toLowerCase().replace(/\s+/g, '-') : v }))}
+        values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: k === 'slug' ? normalizeCategorySlug(String(v)) : v }))}
         loading={saving} error={formError} onCancel={() => setAddOpen(false)} onConfirm={handleAdd} confirmLabel="Add Category"
       />
 
       <FieldDialog open={!!editTarget} title={`Edit ${editTarget?.display_name}`}
         fields={[
-          { key: 'slug', label: 'Slug (cannot change)', type: 'text', readOnly: true },
+          { key: 'slug', label: editTarget && PROTECTED_CATEGORY_SLUGS.has(editTarget.slug) ? 'Slug (built-in, cannot change)' : 'Slug (lowercase letters, numbers and _)', type: 'text', readOnly: !!editTarget && PROTECTED_CATEGORY_SLUGS.has(editTarget.slug) },
           { key: 'display_name', label: 'Display Name', type: 'text' },
           { key: 'max_passengers', label: `Seats, 1 to ${CATEGORY_SEATS_MAX} (drivers cannot change)`, type: 'number', min: 1, max: CATEGORY_SEATS_MAX },
           { key: 'luggage_capacity', label: `Luggage bags, 0 to ${CATEGORY_LUGGAGE_MAX} (drivers cannot change)`, type: 'number', min: 0, max: CATEGORY_LUGGAGE_MAX },
           { key: 'is_active', label: 'Active', type: 'toggle' },
         ]}
-        values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: v }))}
+        values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: k === 'slug' ? normalizeCategorySlug(String(v)) : v }))}
+        note="Changing the slug does not move any rides, rates, drivers or vehicles. The rider app picks a vehicle picture by slug, so renaming one of the original six (hatchback, sedan, suv, luxury, van, auto_rickshaw) changes its picture."
         loading={saving} error={formError} onCancel={() => setEditTarget(null)} onConfirm={handleEdit}
       />
     </div>

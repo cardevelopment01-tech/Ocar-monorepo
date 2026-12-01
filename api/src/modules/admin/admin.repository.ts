@@ -1272,13 +1272,23 @@ export async function createCategory(data: {
   };
 }
 
+/** The category's current slug, or null when there is no such category. */
+export async function getCategorySlug(id: bigint): Promise<string | null> {
+  const res = await pool.query('SELECT slug FROM vehicle_categories WHERE id = $1', [id]);
+  return res.rows[0] ? String(res.rows[0].slug) : null;
+}
+
 export async function updateCategory(
   id: bigint,
-  data: { display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean },
+  data: { slug?: string; display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean },
 ): Promise<AdminVehicleCategory | null> {
   const sets: string[] = [];
   const params: unknown[] = [];
   let p = 1;
+  if (data.slug !== undefined) {
+    sets.push(`slug = $${p++}`);
+    params.push(data.slug);
+  }
   if (data.display_name !== undefined) {
     sets.push(`display_name = $${p++}`);
     params.push(data.display_name);

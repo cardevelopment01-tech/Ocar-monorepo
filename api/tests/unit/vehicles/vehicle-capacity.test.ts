@@ -59,7 +59,7 @@ describe('admin create and update category', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
   it('saves a 17-seat category with its real numbers untouched', async () => {
-    const c = await adminService.createCategory({ slug: 'luxury-van', display_name: 'Luxury Van', max_passengers: 17, luggage_capacity: 12, is_active: true })
+    const c = await adminService.createCategory({ slug: 'luxury_van', display_name: 'Luxury Van', max_passengers: 17, luggage_capacity: 12, is_active: true })
     expect(repo.createCategory).toHaveBeenCalledWith(expect.objectContaining({ max_passengers: 17, luggage_capacity: 12 }))
     expect(c).toMatchObject({ max_passengers: 17, luggage_capacity: 12 })
   })

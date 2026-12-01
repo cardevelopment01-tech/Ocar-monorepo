@@ -3,6 +3,7 @@ import * as service from "./admin.service";
 import { createHttpError, httpError } from "@/lib/errors";
 import { adminDocUploadSchema, uploadDriverDocumentForDriver } from "./admin-doc-upload.service";
 import { AppErrors } from "@/constants/errors";
+import { normalizeCategorySlug } from "@/modules/vehicles/category-slug";
 import { EXPORT_MAX_ROWS, exportDate, exportPhone, sendCsvExport } from "@/lib/csv-export";
 import * as sosService from "@/modules/safety/sos.service";
 import * as disputeService from "@/modules/safety/disputes.service";
@@ -372,9 +373,7 @@ export async function postCategory(
 ): Promise<void> {
   try {
     const cat = await service.createCategory({
-      slug: String(req.body.slug ?? "")
-        .toLowerCase()
-        .replace(/\s+/g, "-"),
+      slug: normalizeCategorySlug(req.body.slug),
       display_name: String(req.body.display_name ?? ""),
       max_passengers: Number(req.body.max_passengers ?? 4),
       luggage_capacity: Number(req.body.luggage_capacity ?? 2),
@@ -393,11 +392,14 @@ export async function patchCategory(
 ): Promise<void> {
   try {
     const catData: {
+      slug?: string;
       display_name?: string;
       max_passengers?: number;
       luggage_capacity?: number;
       is_active?: boolean;
     } = {};
+    if (req.body.slug !== undefined)
+      catData.slug = normalizeCategorySlug(req.body.slug);
     if (req.body.display_name !== undefined)
       catData.display_name = String(req.body.display_name);
     if (req.body.max_passengers != null)
