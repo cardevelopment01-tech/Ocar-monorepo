@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { Vibration } from 'react-native'
-import { setAudioModeAsync, useAudioPlayer, type AudioPlayer } from 'expo-audio'
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio'
 import { getSpeech, hasVoiceFor } from './speech'
+import { startRing, type RingPlayer } from './ring'
 import rideAlertSoundAsset from '../../../assets/sounds/ride-request.wav'
 import { useAlertPrefsStore } from '@/store/useAlertPrefsStore'
 import { buildAnnouncementSegments, SPEECH_LOCALE, SPEECH_RATE } from './buildAnnouncement'
@@ -10,7 +11,7 @@ import { useAnnouncementStore } from '@/store/useAnnouncementStore'
 import { stopTestAlert } from './testAlert'
 import type { RideRequestPayload } from './types'
 
-function safePause(player: AudioPlayer) {
+function safePause(player: RingPlayer) {
   try {
     player.pause()
   } catch {
@@ -51,7 +52,8 @@ function ensureAudioMode() {
  *  (when the driver has voice on). Stops immediately when `active` flips to false. The ring and the voice are separate
  *  effects: a late change to the voice settings restarts only the voice, never the ring. */
 export function useRideAlertSound(active: boolean, request?: RideRequestPayload | null): void {
-  const player = useAudioPlayer(RIDE_ALERT_SOUND)
+  // The ring of the request on screen, if any. A new player per request, released when it ends: see startRing for why.
+  const ringRef = useRef<AudioPlayer | null>(null)
   const voiceEnabled = useAlertPrefsStore((s) => s.voiceEnabled)
   const language = useAlertPrefsStore((s) => s.language)
   const prefsReady = useAlertPrefsStore((s) => s.hasHydrated)
@@ -59,34 +61,22 @@ export function useRideAlertSound(active: boolean, request?: RideRequestPayload 
   const activeNow = useRef(active)
   activeNow.current = active
 
+  // The ring and vibration: started on a new player when a request shows, released (not just paused) when it ends or the overlay
+  // unmounts, so neither the alarm nor the vibration can outlive the request.
   useEffect(() => {
+    if (!active) return
     ensureAudioMode()
-    player.loop = true
-    player.volume = 1 // the player's own gain at full; the phone's volume is the driver's
-  }, [player])
-
-  // The ring and vibration.
-  useEffect(() => {
-    if (!active) {
-      safePause(player)
-      Vibration.cancel()
-      return
-    }
     stopTestAlert() // a real request always wins over the Settings test
-    player.seekTo(0).catch(() => {})
-    player.play()
+    const ring = startRing(() => createAudioPlayer(RIDE_ALERT_SOUND))
+    const player = ring.player as AudioPlayer
+    ringRef.current = player
     Vibration.vibrate(VIBRATION_PATTERN, true)
-    // Cleanup covers unmount mid-ring (e.g. fast navigation away) so the alarm
-    // and vibration never outlive the overlay that triggered them. By the
-    // time this runs on unmount, expo-audio may have already released the
-    // native player (observed as "Cannot use shared object that was already
-    // released") -- pause() on an already-released player is a no-op we want,
-    // not a crash, so it's swallowed rather than left to throw.
     return () => {
-      safePause(player)
+      if (ringRef.current === player) ringRef.current = null
+      ring.stop()
       Vibration.cancel()
     }
-  }, [active, rideId, player])
+  }, [active, rideId])
 
   // The voice: once per request, after the first ring (see runAnnouncement for the order of events and its timers).
   useEffect(() => {
@@ -103,11 +93,14 @@ export function useRideAlertSound(active: boolean, request?: RideRequestPayload 
         const lang = useEnglish ? 'en' : language
         return { segments: buildAnnouncementSegments(request, lang), locale: SPEECH_LOCALE[lang], rate: SPEECH_RATE }
       },
-      ring: { pause: () => safePause(player), resume: () => restartRing(player) },
+      ring: {
+        pause: () => { if (ringRef.current) safePause(ringRef.current) },
+        resume: () => { if (ringRef.current) restartRing(ringRef.current) },
+      },
       announcement: useAnnouncementStore.getState(),
       isActive: () => activeNow.current,
     })
     // `request` is intentionally keyed by rideId: a new request re-announces, a re-render of the same one does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, rideId, voiceEnabled, language, prefsReady, player])
+  }, [active, rideId, voiceEnabled, language, prefsReady])
 }
