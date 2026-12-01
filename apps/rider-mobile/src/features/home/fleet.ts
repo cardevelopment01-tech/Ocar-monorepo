@@ -7,6 +7,7 @@ import sedanImg from '../../../assets/home/fleet-sedan.webp'
 import luxuryImg from '../../../assets/home/fleet-luxury.webp'
 import suvImg from '../../../assets/home/fleet-suv.webp'
 import vanImg from '../../../assets/home/fleet-van.webp'
+import luxuryVanImg from '../../../assets/home/fleet-luxury_van.webp'
 
 export type FleetItem = { key: string; slug: string; name: string; seats: number; desc: string; image: ImageSourcePropType | null }
 
@@ -20,6 +21,7 @@ const COPY: Record<string, { desc: string; image: ImageSourcePropType | null }> 
   luxury: { desc: 'Our finest cars, chauffeur-driven for special occasions', image: luxuryImg },
   suv: { desc: 'Roomy and relaxed for family and group journeys', image: suvImg },
   van: { desc: 'Tempo travellers for weddings, pilgrimages and group trips', image: vanImg },
+  luxury_van: { desc: 'Premium high-roof vans for airport, corporate and group travel', image: luxuryVanImg },
 }
 /** Reference vehicle render for a category slug (null -> caller falls back to the shared VehicleIcon). */
 export const fleetImageFor = (slug: string): ImageSourcePropType | null => COPY[slug]?.image ?? null
