@@ -426,6 +426,7 @@ export default function RateCardsPage() {
   const [cities,  setCities]  = useState<AdminCity[]>([])
   const [history, setHistory] = useState<RateCardHistoryRow[]>([])
   const [allCategories, setAllCategories] = useState<VehicleCategory[]>([])
+  const [categoriesFailed, setCategoriesFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState('')
   const [retry,   setRetry]   = useState(0)
@@ -434,12 +435,12 @@ export default function RateCardsPage() {
   const [successMsg,  setSuccessMsg]  = useState<string | null>(null)
 
   const fetchAll = useCallback(async () => {
-    setLoading(true); setError('')
+    setLoading(true); setError(''); setCategoriesFailed(false)
     try {
       const [c, s, ci, h, cats] = await Promise.all([
         pricingApi.getRateCards(), pricingApi.getSurgeEvents(), cityApi.list(), pricingApi.getRateCardHistory(),
         // Every category, so a new one can get its first rate card. If this list cannot load, the dialogs fall back to categories that already have pricing.
-        vehicleCategoryApi.list().catch(() => [] as VehicleCategory[]),
+        vehicleCategoryApi.list().catch(() => { setCategoriesFailed(true); return [] as VehicleCategory[] }),
       ])
       setCards(c.filter(x => !isRentalCard(x))); setSurges(s); setCities(ci); setHistory(h); setAllCategories(cats)
     } catch { setError('Failed to load pricing data.') }
@@ -506,6 +507,12 @@ export default function RateCardsPage() {
           )}
         </div>
       </div>
+
+      {categoriesFailed && (
+        <p role="status" className="text-xs text-warning">
+          The full category list could not be loaded, so a brand-new category may be missing from the Add dialogs. Reload the page to try again.
+        </p>
+      )}
 
       {/* Tab bar */}
       <div className="flex gap-1 border-b border-border-light">

@@ -22,7 +22,7 @@ import { packagePricing } from '@/modules/packages/package-money'
 import { getPackageGstPercent } from '@/modules/packages/packages.service'
 import { hasAllRequiredDocsApproved, findDriverById } from '@/modules/drivers/drivers.repository'
 import { checkCategoryCapacity } from '@/modules/vehicles/category-capacity'
-import { checkCategorySlug } from '@/modules/vehicles/category-slug'
+import { checkCategorySlug, checkCategorySlugChange } from '@/modules/vehicles/category-slug'
 
 export function docLabel(docType: string): string {
   return docType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -330,6 +330,7 @@ export async function createCategory(data: {
 }) {
   if (!data.slug || !data.display_name) throw createHttpError(AppErrors.VALIDATION_ERROR)
   checkCategorySlug(data.slug)
+  checkCategorySlugChange(null, data.slug)
   checkCategoryCapacity(data)
   return repo.createCategory(data)
 }
@@ -337,9 +338,15 @@ export async function createCategory(data: {
 export async function updateCategory(id: bigint, data: {
   slug?: string; display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean
 }) {
-  // A slug may be corrected (e.g. luxury-van -> luxury_van). Everything else points at the category's id, so nothing else moves; a clash with another
-  // category's slug is the database's unique check (409).
-  if (data.slug !== undefined) checkCategorySlug(data.slug)
+  // A slug may be corrected (e.g. luxury-van -> luxury_van). Rides, rates, vehicles and drivers all point at the category's id, so they do not move; but a few
+  // built-in slugs are read by code as identifiers, so those cannot be renamed (see PROTECTED_CATEGORY_SLUGS). A clash with another category's slug is the
+  // database's unique check (409).
+  if (data.slug !== undefined) {
+    checkCategorySlug(data.slug)
+    const current = await repo.getCategorySlug(id)
+    if (current === null) throw createHttpError(AppErrors.NOT_FOUND)
+    checkCategorySlugChange(current, data.slug)
+  }
   checkCategoryCapacity(data)
   const updated = await repo.updateCategory(id, data)
   if (!updated) throw createHttpError(AppErrors.NOT_FOUND)

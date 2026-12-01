@@ -98,3 +98,16 @@ describe('pricing for a category added after the first six', () => {
     expect(within(categorySelect!).getAllByRole('option').map((o) => o.textContent)).toContain('Sedan')
   })
 })
+
+describe('when the category list cannot be loaded', () => {
+  it('says so, so a missing new category is not mistaken for a broken feature', async () => {
+    api.categories.mockRejectedValue(new Error('down'))
+    render(<RateCardsPage />)
+    expect(await screen.findByRole('status')).toHaveTextContent(/full category list could not be loaded/)
+  })
+  it('shows no warning when it loads', async () => {
+    render(<RateCardsPage />)
+    await screen.findByRole('heading', { name: 'Sedan' })
+    expect(screen.queryByText(/full category list could not be loaded/)).not.toBeInTheDocument()
+  })
+})

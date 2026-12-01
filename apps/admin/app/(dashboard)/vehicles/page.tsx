@@ -10,7 +10,7 @@ import ReasonDialog from '@/components/ui/ReasonDialog'
 import { cn } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/http-errors'
 import { CATEGORY_LUGGAGE_MAX, CATEGORY_SEATS_MAX } from '@/lib/vehicle-limits'
-import { categorySaveError, normalizeCategorySlug } from '@/lib/category-slug'
+import { categorySaveError, finalizeCategorySlug, normalizeCategorySlug, PROTECTED_CATEGORY_SLUGS } from '@/lib/category-slug'
 import {
   vehicleCategoryApi, vehicleBrandApi, vehicleModelApi, fleetApi, vehicleDocApi,
   type VehicleCategory, type VehicleBrand, type VehicleModel,
@@ -197,7 +197,7 @@ function CategoriesTab() {
     setSaving(true); setFormError(null)
     try {
       const created = await vehicleCategoryApi.create({
-        slug: String(formVals.slug), display_name: String(formVals.display_name),
+        slug: finalizeCategorySlug(String(formVals.slug)), display_name: String(formVals.display_name),
         max_passengers: Number(formVals.max_passengers), luggage_capacity: Number(formVals.luggage_capacity), is_active: !!formVals.is_active,
       })
       setData(prev => [...prev, created])
@@ -212,7 +212,7 @@ function CategoriesTab() {
       // Only a slug the admin actually typed over is sent; opening Edit on an old hyphenated slug and changing something else must not rename it.
       const typedSlug = String(formVals.slug)
       const updated = await vehicleCategoryApi.update(editTarget.id, {
-        ...(typedSlug !== editTarget.slug ? { slug: normalizeCategorySlug(typedSlug) } : {}),
+        ...(typedSlug !== editTarget.slug ? { slug: finalizeCategorySlug(typedSlug) } : {}),
         display_name: String(formVals.display_name),
         max_passengers: Number(formVals.max_passengers),
         luggage_capacity: Number(formVals.luggage_capacity),
@@ -291,7 +291,7 @@ function CategoriesTab() {
 
       <FieldDialog open={!!editTarget} title={`Edit ${editTarget?.display_name}`}
         fields={[
-          { key: 'slug', label: 'Slug (lowercase letters, numbers and _)', type: 'text' },
+          { key: 'slug', label: editTarget && PROTECTED_CATEGORY_SLUGS.has(editTarget.slug) ? 'Slug (built-in, cannot change)' : 'Slug (lowercase letters, numbers and _)', type: 'text', readOnly: !!editTarget && PROTECTED_CATEGORY_SLUGS.has(editTarget.slug) },
           { key: 'display_name', label: 'Display Name', type: 'text' },
           { key: 'max_passengers', label: `Seats, 1 to ${CATEGORY_SEATS_MAX} (drivers cannot change)`, type: 'number', min: 1, max: CATEGORY_SEATS_MAX },
           { key: 'luggage_capacity', label: `Luggage bags, 0 to ${CATEGORY_LUGGAGE_MAX} (drivers cannot change)`, type: 'number', min: 0, max: CATEGORY_LUGGAGE_MAX },

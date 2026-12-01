@@ -128,3 +128,29 @@ describe('Edit category dialog: renaming a slug', () => {
     expect(screen.getByText(/picks a vehicle picture by slug/)).toBeInTheDocument()
   })
 })
+
+describe('Edit category dialog: built-in categories and tidy slugs', () => {
+  const autoRickshaw = { ...category, id: '7', slug: 'auto_rickshaw', display_name: 'Auto Rickshaw', max_passengers: 3, luggage_capacity: 2 }
+
+  it('locks the slug of a built-in category, whose slug the pricing and dispatch rules read', async () => {
+    api.list.mockResolvedValue([autoRickshaw])
+    const user = userEvent.setup()
+    render(<VehiclesPage />)
+    await screen.findByText('Auto Rickshaw')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const [slug] = screen.getAllByRole('textbox')
+    expect(slug).toHaveAttribute('readonly')
+    expect(screen.getByText('Slug (built-in, cannot change)')).toBeInTheDocument()
+  })
+
+  it('removes a stray trailing space or underscore on save, so Luxury Van is never saved as luxury_van_', async () => {
+    api.create.mockResolvedValue({ ...category, id: '9', slug: 'luxury_van', display_name: 'Luxury Van' })
+    const user = await openAddDialog()
+    const [slug, name] = screen.getAllByRole('textbox')
+    await user.type(slug!, 'luxury van ')
+    expect(slug).toHaveValue('luxury_van_')
+    await user.type(name!, 'Luxury Van')
+    await user.click(screen.getByRole('button', { name: 'Add Category' }))
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ slug: 'luxury_van' })))
+  })
+})
