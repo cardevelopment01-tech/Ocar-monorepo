@@ -21,6 +21,7 @@ import { withTripWindow } from '@/lib/trip-window'
 import { packagePricing } from '@/modules/packages/package-money'
 import { getPackageGstPercent } from '@/modules/packages/packages.service'
 import { hasAllRequiredDocsApproved, findDriverById } from '@/modules/drivers/drivers.repository'
+import { checkCategoryCapacity } from '@/modules/vehicles/category-capacity'
 
 export function docLabel(docType: string): string {
   return docType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -327,12 +328,14 @@ export async function createCategory(data: {
   slug: string; display_name: string; max_passengers: number; luggage_capacity: number; is_active: boolean
 }) {
   if (!data.slug || !data.display_name) throw createHttpError(AppErrors.VALIDATION_ERROR)
+  checkCategoryCapacity(data)
   return repo.createCategory(data)
 }
 
 export async function updateCategory(id: bigint, data: {
   display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean
 }) {
+  checkCategoryCapacity(data)
   const updated = await repo.updateCategory(id, data)
   if (!updated) throw createHttpError(AppErrors.NOT_FOUND)
   return updated

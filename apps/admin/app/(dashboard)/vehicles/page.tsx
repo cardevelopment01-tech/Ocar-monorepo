@@ -9,6 +9,7 @@ import Toggle from '@/components/ui/Toggle'
 import ReasonDialog from '@/components/ui/ReasonDialog'
 import { cn } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/http-errors'
+import { CATEGORY_LUGGAGE_MAX, CATEGORY_SEATS_MAX } from '@/lib/vehicle-limits'
 import {
   vehicleCategoryApi, vehicleBrandApi, vehicleModelApi, fleetApi, vehicleDocApi,
   type VehicleCategory, type VehicleBrand, type VehicleModel,
@@ -66,8 +67,10 @@ interface FieldDialogProps {
   open: boolean; title: string; fields: FieldDef[]
   values: Record<string, unknown>; onChange: (k: string, v: unknown) => void
   loading: boolean; onCancel: () => void; onConfirm: () => void; confirmLabel?: string
+  /** The reason the last save failed, shown inside the dialog so the admin is never left guessing. */
+  error?: string | null
 }
-function FieldDialog({ open, title, fields, values, onChange, loading, onCancel, onConfirm, confirmLabel = 'Save' }: FieldDialogProps) {
+function FieldDialog({ open, title, fields, values, onChange, loading, onCancel, onConfirm, confirmLabel = 'Save', error }: FieldDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={v => { if (!v) onCancel() }}>
       <Dialog.Portal>
@@ -94,6 +97,7 @@ function FieldDialog({ open, title, fields, values, onChange, loading, onCancel,
               </div>
             ))}
           </div>
+          {error ? <p role="alert" className="mt-4 text-sm text-danger">{error}</p> : null}
           <div className="flex gap-3 justify-end mt-6">
             <button onClick={onCancel} className="px-4 py-2 text-sm border border-border rounded-xl hover:bg-surface-2">Cancel</button>
             <button onClick={onConfirm} disabled={loading}
@@ -163,6 +167,7 @@ function CategoriesTab() {
   const [editTarget, setEditTarget] = useState<VehicleCategory | null>(null)
   const [formVals, setFormVals] = useState<Record<string, unknown>>({})
   const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true); setError(false)
@@ -175,15 +180,17 @@ function CategoriesTab() {
 
   function openAdd() {
     setFormVals({ slug: '', display_name: '', max_passengers: 4, luggage_capacity: 2, is_active: true })
+    setFormError(null)
     setAddOpen(true)
   }
   function openEdit(cat: VehicleCategory) {
     setFormVals({ slug: cat.slug, display_name: cat.display_name, max_passengers: cat.max_passengers, luggage_capacity: cat.luggage_capacity, is_active: cat.is_active })
+    setFormError(null)
     setEditTarget(cat)
   }
 
   async function handleAdd() {
-    setSaving(true)
+    setSaving(true); setFormError(null)
     try {
       const created = await vehicleCategoryApi.create({
         slug: String(formVals.slug), display_name: String(formVals.display_name),
@@ -191,12 +198,12 @@ function CategoriesTab() {
       })
       setData(prev => [...prev, created])
       setAddOpen(false)
-    } catch { /* let user retry */ } finally { setSaving(false) }
+    } catch (err) { setFormError(extractErrorMessage(err, 'Could not add the category.')) } finally { setSaving(false) }
   }
 
   async function handleEdit() {
     if (!editTarget) return
-    setSaving(true)
+    setSaving(true); setFormError(null)
     try {
       const updated = await vehicleCategoryApi.update(editTarget.id, {
         display_name: String(formVals.display_name),
@@ -206,7 +213,7 @@ function CategoriesTab() {
       })
       setData(prev => prev.map(c => c.id === updated.id ? { ...updated, driver_count: c.driver_count } : c))
       setEditTarget(null)
-    } catch { } finally { setSaving(false) }
+    } catch (err) { setFormError(extractErrorMessage(err, 'Could not save the category.')) } finally { setSaving(false) }
   }
 
   async function toggleActive(cat: VehicleCategory) {
@@ -267,24 +274,24 @@ function CategoriesTab() {
         fields={[
           { key: 'slug', label: 'Slug (lowercase, no spaces)', type: 'text' },
           { key: 'display_name', label: 'Display Name', type: 'text' },
-          { key: 'max_passengers', label: 'Seats (drivers cannot change)', type: 'number', min: 1, max: 20 },
-          { key: 'luggage_capacity', label: 'Luggage bags (drivers cannot change)', type: 'number', min: 0, max: 10 },
+          { key: 'max_passengers', label: `Seats, 1 to ${CATEGORY_SEATS_MAX} (drivers cannot change)`, type: 'number', min: 1, max: CATEGORY_SEATS_MAX },
+          { key: 'luggage_capacity', label: `Luggage bags, 0 to ${CATEGORY_LUGGAGE_MAX} (drivers cannot change)`, type: 'number', min: 0, max: CATEGORY_LUGGAGE_MAX },
           { key: 'is_active', label: 'Active', type: 'toggle' },
         ]}
         values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: k === 'slug' ? String(v).toLowerCase().replace(/\s+/g, '-') : v }))}
-        loading={saving} onCancel={() => setAddOpen(false)} onConfirm={handleAdd} confirmLabel="Add Category"
+        loading={saving} error={formError} onCancel={() => setAddOpen(false)} onConfirm={handleAdd} confirmLabel="Add Category"
       />
 
       <FieldDialog open={!!editTarget} title={`Edit ${editTarget?.display_name}`}
         fields={[
           { key: 'slug', label: 'Slug (cannot change)', type: 'text', readOnly: true },
           { key: 'display_name', label: 'Display Name', type: 'text' },
-          { key: 'max_passengers', label: 'Seats (drivers cannot change)', type: 'number', min: 1, max: 20 },
-          { key: 'luggage_capacity', label: 'Luggage bags (drivers cannot change)', type: 'number', min: 0, max: 10 },
+          { key: 'max_passengers', label: `Seats, 1 to ${CATEGORY_SEATS_MAX} (drivers cannot change)`, type: 'number', min: 1, max: CATEGORY_SEATS_MAX },
+          { key: 'luggage_capacity', label: `Luggage bags, 0 to ${CATEGORY_LUGGAGE_MAX} (drivers cannot change)`, type: 'number', min: 0, max: CATEGORY_LUGGAGE_MAX },
           { key: 'is_active', label: 'Active', type: 'toggle' },
         ]}
         values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: v }))}
-        loading={saving} onCancel={() => setEditTarget(null)} onConfirm={handleEdit}
+        loading={saving} error={formError} onCancel={() => setEditTarget(null)} onConfirm={handleEdit}
       />
     </div>
   )
@@ -389,22 +396,22 @@ function BrandsTab() {
   }
 
   async function handleAddBrand() {
-    setSaving(true)
+    setSaving(true); setFormError('')
     try {
       const created = await vehicleBrandApi.create({ name: String(formVals.name), is_active: !!formVals.is_active })
       setBrands(prev => [...prev, created])
       setAddBrandOpen(false)
-    } catch { } finally { setSaving(false) }
+    } catch (err) { setFormError(extractErrorMessage(err, 'Could not add the brand.')) } finally { setSaving(false) }
   }
 
   async function handleEditBrand() {
     if (!editBrand) return
-    setSaving(true)
+    setSaving(true); setFormError('')
     try {
       await vehicleBrandApi.update(editBrand.id, { name: String(formVals.name), is_active: !!formVals.is_active })
       setBrands(prev => prev.map(b => b.id === editBrand.id ? { ...b, name: String(formVals.name), is_active: !!formVals.is_active } : b))
       setEditBrand(null)
-    } catch { } finally { setSaving(false) }
+    } catch (err) { setFormError(extractErrorMessage(err, 'Could not save the brand.')) } finally { setSaving(false) }
   }
 
   async function handleAddModel() {
@@ -457,7 +464,7 @@ function BrandsTab() {
       <div className="w-[40%] admin-card flex flex-col">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-bold text-text-primary">Brands</h2>
-          <button onClick={() => { setFormVals({ name: '', is_active: true }); setAddBrandOpen(true) }}
+          <button onClick={() => { setFormVals({ name: '', is_active: true }); setFormError(''); setAddBrandOpen(true) }}
             className="px-3 py-1 text-xs font-semibold bg-primary text-white rounded-lg hover:bg-primary-dark">
             + Add Brand
           </button>
@@ -487,7 +494,7 @@ function BrandsTab() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Toggle checked={b.is_active} onChange={() => toggleBrandActive(b)} />
-                  <button onClick={e => { e.stopPropagation(); setFormVals({ name: b.name, is_active: b.is_active }); setEditBrand(b) }}
+                  <button onClick={e => { e.stopPropagation(); setFormVals({ name: b.name, is_active: b.is_active }); setFormError(''); setEditBrand(b) }}
                     className="text-xs text-text-muted hover:text-primary transition-colors">Edit</button>
                 </div>
               </div>
@@ -540,12 +547,12 @@ function BrandsTab() {
       <FieldDialog open={addBrandOpen} title="Add Brand"
         fields={[{ key: 'name', label: 'Brand Name', type: 'text' }, { key: 'is_active', label: 'Active', type: 'toggle' }]}
         values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: v }))}
-        loading={saving} onCancel={() => setAddBrandOpen(false)} onConfirm={handleAddBrand} confirmLabel="Add Brand"
+        loading={saving} error={formError} onCancel={() => setAddBrandOpen(false)} onConfirm={handleAddBrand} confirmLabel="Add Brand"
       />
       <FieldDialog open={!!editBrand} title={`Edit ${editBrand?.name}`}
         fields={[{ key: 'name', label: 'Brand Name', type: 'text' }, { key: 'is_active', label: 'Active', type: 'toggle' }]}
         values={formVals} onChange={(k, v) => setFormVals(p => ({ ...p, [k]: v }))}
-        loading={saving} onCancel={() => setEditBrand(null)} onConfirm={handleEditBrand}
+        loading={saving} error={formError} onCancel={() => setEditBrand(null)} onConfirm={handleEditBrand}
       />
 
       {/* Model dialogs: use native select for category */}
