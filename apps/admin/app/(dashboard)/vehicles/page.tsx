@@ -9,6 +9,7 @@ import Toggle from '@/components/ui/Toggle'
 import ReasonDialog from '@/components/ui/ReasonDialog'
 import { cn } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/http-errors'
+import { CATEGORY_LUGGAGE_MAX, CATEGORY_SEATS_MAX } from '@/lib/vehicle-limits'
 import {
   vehicleCategoryApi, vehicleBrandApi, vehicleModelApi, fleetApi, vehicleDocApi,
   type VehicleCategory, type VehicleBrand, type VehicleModel,
@@ -96,7 +97,7 @@ function FieldDialog({ open, title, fields, values, onChange, loading, onCancel,
               </div>
             ))}
           </div>
-          {error ? <p role="alert" className="mt-4 text-sm text-error">{error}</p> : null}
+          {error ? <p role="alert" className="mt-4 text-sm text-danger">{error}</p> : null}
           <div className="flex gap-3 justify-end mt-6">
             <button onClick={onCancel} className="px-4 py-2 text-sm border border-border rounded-xl hover:bg-surface-2">Cancel</button>
             <button onClick={onConfirm} disabled={loading}
@@ -155,10 +156,6 @@ export default function VehiclesPage() {
 // ══════════════════════════════════════════════════════════════════════════════
 // CATEGORIES TAB
 // ══════════════════════════════════════════════════════════════════════════════
-
-// The most seats and luggage bags a category may have. Must match VEHICLE_SEATS_MAX / VEHICLE_LUGGAGE_MAX in api/src/constants/limits.ts: the driver app sends a category's numbers as they are, and a category saved above the server limit left every driver of it stuck on the vehicle step.
-const CATEGORY_SEATS_MAX = 60
-const CATEGORY_LUGGAGE_MAX = 50
 
 function CategoriesTab() {
   const [data, setData] = useState<VehicleCategory[]>([])
