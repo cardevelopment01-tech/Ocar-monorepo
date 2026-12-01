@@ -6,13 +6,23 @@ vi.mock('@/lib/system-config', () => ({
   getConfigValue: (...a: unknown[]) => mockGetConfigValue(...a),
 }))
 
-import { compareVersions, decideAction, identityFromHeaders, getVersionPolicy } from './app-version.policy'
+import { compareVersions, decideAction, identityFromHeaders, getVersionPolicy, getStoreUrl } from './app-version.policy'
 import { requireSupportedApp } from './app-version.routes'
 import { validateConfigBounds } from '@/lib/system-config-bounds'
 
 function config(values: Record<string, string>) {
   mockGetConfigValue.mockImplementation(async (key: string, fallback: string) => values[key] ?? fallback)
 }
+
+// Value: protects=the "Update" button of an app without Play's in-app update opens the real Play page; fails_when=a store link names an
+// id other than the app's Android package (the apps were renamed com.ocar.* to com.ocarindia.* and the links went stale);
+// seam=getStoreUrl; no_claim=that the Play listing exists.
+describe('store links', () => {
+  it('name the real Android package of each app', () => {
+    expect(getStoreUrl('driver', 'android')).toBe('https://play.google.com/store/apps/details?id=com.ocarindia.driver')
+    expect(getStoreUrl('rider', 'android')).toBe('https://play.google.com/store/apps/details?id=com.ocarindia.rider')
+  })
+})
 
 describe('compareVersions', () => {
   it('orders major / minor / patch numerically', () => {
@@ -53,7 +63,7 @@ describe('getVersionPolicy', () => {
       action: 'hard',
       min_supported: '1.1.0',
       recommended: '1.3.0',
-      store_url: 'https://play.google.com/store/apps/details?id=com.ocar.rider',
+      store_url: 'https://play.google.com/store/apps/details?id=com.ocarindia.rider',
     })
   })
   it('kill switch off answers none and iOS has no store url yet', async () => {
