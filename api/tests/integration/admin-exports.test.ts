@@ -82,9 +82,14 @@ describe('admin CSV exports', () => {
 
   it('fleet report: city and expiry date columns, and the type / city / number / phone / expiring-by filters', async () => {
     const vehicleId = (await pool.query<{ id: string }>('SELECT id FROM driver_vehicles WHERE driver_id = $1', [driverId])).rows[0]!.id
+    // Dates are relative to today, never fixed: a fixed one equals the row's own created / last-ride date on that one day, and the
+    // "a pending upload's date is not reported" check below then fails for a reason that has nothing to do with the code.
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const approvedDate = inDays(60)
+    const pendingDate = inDays(10)
     await pool.query(
       `INSERT INTO driver_vehicle_documents (vehicle_id, doc_type, file_url, status, verified_valid_until)
-       VALUES ($1, 'insurance', 'x', 'approved', '2027-01-15'), ($1, 'permit', 'x', 'pending', '2026-12-01')`, [vehicleId])
+       VALUES ($1, 'insurance', 'x', 'approved', $2), ($1, 'permit', 'x', 'pending', $3)`, [vehicleId, approvedDate, pendingDate])
     try {
       const res = await get('ops', '/vehicles/fleet/export.csv?search=zz09 x7702')
       expect(res.status, res.text).toBe(200)
@@ -93,8 +98,8 @@ describe('admin CSV exports', () => {
       expect(header).toContain('Insurance valid till')
       expect(header).toContain('Driver last ride (UTC)')
       expect(body(res)).toHaveLength(2)
-      expect(row).toContain('2027-01-15') // approved insurance date
-      expect(row).not.toContain('2026-12-01') // a pending upload's date is not reported
+      expect(row).toContain(approvedDate) // approved insurance date
+      expect(row).not.toContain(pendingDate) // a pending upload's date is not reported
       expect(row).toContain('91 9800007702')
 
       const count = async (q: string) => (await get('ops', `/vehicles/fleet/export.csv?${q}`)).headers['x-export-rows']
@@ -102,8 +107,8 @@ describe('admin CSV exports', () => {
       expect(await count(`search=ZZ09X7702&categoryId=${catId}`)).toBe('1')
       expect(await count('search=ZZ09X7702&categoryId=999999')).toBe('0')
       expect(await count('search=ZZ09X7702&cityId=999999')).toBe('0')
-      expect(await count('search=ZZ09X7702&expiringBy=2027-01-31')).toBe('1')
-      expect(await count('search=ZZ09X7702&expiringBy=2026-12-31')).toBe('0')
+      expect(await count(`search=ZZ09X7702&expiringBy=${inDays(90)}`)).toBe('1') // the approved insurance expires before this
+      expect(await count(`search=ZZ09X7702&expiringBy=${inDays(30)}`)).toBe('0') // only the pending permit expires before this, and it does not count
       for (const q of ['expiringBy=2026-02-31', 'categoryId=abc', 'cityId=1;drop', 'status=gone']) {
         expect((await get('ops', `/vehicles/fleet/export.csv?${q}`)).status, q).toBe(400)
       }
