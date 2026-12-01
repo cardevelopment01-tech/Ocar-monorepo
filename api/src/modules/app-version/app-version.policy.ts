@@ -14,8 +14,8 @@ export const VERSION_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/
 
 // Fixed, not configurable. iOS needs the App Store id, so it stays null until iOS ships.
 const STORE_URLS: Record<AppName, Record<AppPlatform, string | null>> = {
-  rider:  { android: 'https://play.google.com/store/apps/details?id=com.ocar.rider',  ios: null },
-  driver: { android: 'https://play.google.com/store/apps/details?id=com.ocar.driver', ios: null },
+  rider:  { android: 'https://play.google.com/store/apps/details?id=com.ocarindia.rider',  ios: null },
+  driver: { android: 'https://play.google.com/store/apps/details?id=com.ocarindia.driver', ios: null },
 }
 
 export function getStoreUrl(app: AppName, platform: AppPlatform): string | null {
