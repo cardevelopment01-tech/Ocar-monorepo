@@ -211,7 +211,9 @@ export default function PhoneScreen() {
       await new Promise((r) => setTimeout(r, Math.max(0, OTP_PACING.verifyMinMs - (Date.now() - startedAt))))
       setAuth(tokens.accessToken, tokens.refreshToken, principal)
       track('login_success')
-      void setupPushNotifications()
+      // The moment the rider is signed in, ask for notifications with Android's own dialog. This used to register silently, and the only
+      // other place that asks (the permissions screen) shows on the NEXT cold start, so a new rider was never asked at the start.
+      void setupPushNotifications({ prompt: true })
       setVerified(true)
       // Matches web's login/page.tsx: a new account, or an existing one that
       // never got a name (e.g. the pre-fix mobile gap), goes to /onboarding
