@@ -49,7 +49,7 @@ export const vehicleCategoryApi = {
   list: () => api.get('/api/v1/admin/vehicles/categories').then(r => r.data as VehicleCategory[]),
   create: (body: { slug: string; display_name: string; max_passengers: number; luggage_capacity: number; is_active: boolean }) =>
     api.post('/api/v1/admin/vehicles/categories', body).then(r => r.data as VehicleCategory),
-  update: (id: string, body: { display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean }) =>
+  update: (id: string, body: { slug?: string; display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean }) =>
     api.patch(`/api/v1/admin/vehicles/categories/${id}`, body).then(r => r.data as VehicleCategory),
 }
 

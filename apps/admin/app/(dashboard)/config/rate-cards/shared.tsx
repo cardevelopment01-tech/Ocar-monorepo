@@ -1,4 +1,3 @@
-export const CATEGORY_ORDER = ['hatchback', 'sedan', 'suv', 'luxury', 'van', 'auto_rickshaw']
 
 export function formatDuration(minutes: number): string {
   if (minutes < 60) return `${minutes} min`

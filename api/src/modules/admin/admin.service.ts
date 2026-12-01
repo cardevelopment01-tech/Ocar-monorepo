@@ -22,6 +22,7 @@ import { packagePricing } from '@/modules/packages/package-money'
 import { getPackageGstPercent } from '@/modules/packages/packages.service'
 import { hasAllRequiredDocsApproved, findDriverById } from '@/modules/drivers/drivers.repository'
 import { checkCategoryCapacity } from '@/modules/vehicles/category-capacity'
+import { checkCategorySlug } from '@/modules/vehicles/category-slug'
 
 export function docLabel(docType: string): string {
   return docType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -328,13 +329,17 @@ export async function createCategory(data: {
   slug: string; display_name: string; max_passengers: number; luggage_capacity: number; is_active: boolean
 }) {
   if (!data.slug || !data.display_name) throw createHttpError(AppErrors.VALIDATION_ERROR)
+  checkCategorySlug(data.slug)
   checkCategoryCapacity(data)
   return repo.createCategory(data)
 }
 
 export async function updateCategory(id: bigint, data: {
-  display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean
+  slug?: string; display_name?: string; max_passengers?: number; luggage_capacity?: number; is_active?: boolean
 }) {
+  // A slug may be corrected (e.g. luxury-van -> luxury_van). Everything else points at the category's id, so nothing else moves; a clash with another
+  // category's slug is the database's unique check (409).
+  if (data.slug !== undefined) checkCategorySlug(data.slug)
   checkCategoryCapacity(data)
   const updated = await repo.updateCategory(id, data)
   if (!updated) throw createHttpError(AppErrors.NOT_FOUND)

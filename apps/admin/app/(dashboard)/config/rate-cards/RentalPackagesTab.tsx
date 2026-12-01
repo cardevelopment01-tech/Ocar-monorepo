@@ -9,7 +9,8 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { rentalPackageApi, type RentalPackageAdmin } from '@/lib/pricing-api'
 import { type AdminCity } from '@/lib/city-api'
 import { extractErrorMessage } from '@/lib/http-errors'
-import { CATEGORY_ORDER, formatDuration, numFmt, SkeletonRows, inputCls, labelCls } from './shared'
+import { formatDuration, numFmt, SkeletonRows, inputCls, labelCls } from './shared'
+import { orderCategorySlugs } from '@/lib/rate-card-categories'
 
 function EditRentalPackageDialog({ pkg, cities, onUpdated }: { pkg: RentalPackageAdmin; cities: AdminCity[]; onUpdated: () => void }) {
   const [open, setOpen] = useState(false)
@@ -558,7 +559,8 @@ export default function RentalPackagesTab({
     } finally { setDeleting(null) }
   }
 
-  const rentalGrouped = CATEGORY_ORDER.reduce<Record<string, RentalPackageAdmin[]>>((acc, slug) => {
+  const rentalSlugs = orderCategorySlugs(rentalPkgs.map(p => p.category_slug))
+  const rentalGrouped = rentalSlugs.reduce<Record<string, RentalPackageAdmin[]>>((acc, slug) => {
     acc[slug] = rentalPkgs.filter(p => p.category_slug === slug)
       .sort((a, b) => a.display_order - b.display_order || a.duration_minutes - b.duration_minutes)
     return acc
@@ -674,7 +676,7 @@ export default function RentalPackagesTab({
         </div>
       ) : (
         <div key={rentalCityId ?? 'global'} className="space-y-5">
-        {CATEGORY_ORDER.map(slug => {
+        {rentalSlugs.map(slug => {
           const rows = rentalGrouped[slug]
           if (!rows?.length) return null
           const catName = rows[0]?.category_name ?? slug
