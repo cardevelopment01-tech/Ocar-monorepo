@@ -17,6 +17,7 @@ export const GLYPH_SIZE: Record<VehicleKind, { w: number; h: number }> = {
   suv: { w: 24, h: 39 },
   luxury: { w: 22, h: 39 },
   van: { w: 24, h: 44 },
+  luxury_van: { w: 26, h: 50 },
   auto: { w: 22, h: 30 },
 }
 
@@ -46,16 +47,29 @@ function Car({ kind }: { kind: 'hatchback' | 'sedan' | 'suv' | 'luxury' }) {
   )
 }
 
-function Van() {
+// The van body, used for both vans: the Tempo Traveller is plain; the premium one carries gold lamps and a gold roof line, like the Luxury SUV's.
+function Van({ premium = false }: { premium?: boolean }) {
+  const lamp = premium ? GOLD : '#FCD34D'
   return (
     <>
       <Rect x={4} y={3} width={24} height={56} rx={5} fill={colors.ink900} />
       <Path d="M8,7 L24,7 L25,16 L7,16 Z" fill="rgba(255,255,255,0.82)" />
       <Rect x={7} y={19} width={18} height={28} rx={2} fill="rgba(255,255,255,0.10)" />
-      <Line x1={7} y1={33} x2={25} y2={33} stroke="rgba(255,255,255,0.16)" strokeWidth={0.8} />
+      {premium ? (
+        <Rect x={10} y={22} width={12} height={22} rx={3} fill="rgba(125,181,198,0.30)" stroke={GOLD} strokeWidth={1.1} />
+      ) : (
+        <>
+          <Line x1={7} y1={25} x2={25} y2={25} stroke="rgba(255,255,255,0.16)" strokeWidth={0.8} />
+          <Line x1={7} y1={31} x2={25} y2={31} stroke="rgba(255,255,255,0.16)" strokeWidth={0.8} />
+          <Line x1={7} y1={37} x2={25} y2={37} stroke="rgba(255,255,255,0.16)" strokeWidth={0.8} />
+          <Line x1={7} y1={43} x2={25} y2={43} stroke="rgba(255,255,255,0.16)" strokeWidth={0.8} />
+        </>
+      )}
       <Rect x={9} y={50} width={14} height={6} rx={2} fill="rgba(255,255,255,0.30)" />
-      <Circle cx={9} cy={6} r={2} fill="#FCD34D" />
-      <Circle cx={23} cy={6} r={2} fill="#FCD34D" />
+      {premium ? <Line x1={16} y1={19} x2={16} y2={22} stroke={GOLD} strokeWidth={1.1} /> : null}
+      {premium ? <Line x1={16} y1={44} x2={16} y2={47} stroke={GOLD} strokeWidth={1.1} /> : null}
+      <Circle cx={9} cy={6} r={2} fill={lamp} />
+      <Circle cx={23} cy={6} r={2} fill={lamp} />
       <Circle cx={9} cy={56} r={1.5} fill="#F87171" opacity={0.8} />
       <Circle cx={23} cy={56} r={1.5} fill="#F87171" opacity={0.8} />
     </>
@@ -80,10 +94,11 @@ function Auto() {
 
 export function VehicleGlyph({ kind = 'sedan', dim = false }: { kind?: VehicleKind; dim?: boolean }) {
   const { w, h } = GLYPH_SIZE[kind]
-  const box = kind === 'van' ? '0 0 32 62' : kind === 'auto' ? '0 0 32 44' : '0 0 32 52'
+  const isVan = kind === 'van' || kind === 'luxury_van'
+  const box = isVan ? '0 0 32 62' : kind === 'auto' ? '0 0 32 44' : '0 0 32 52'
   return (
     <Svg width={w} height={h} viewBox={box} style={{ opacity: dim ? 0.55 : 1 }}>
-      {kind === 'van' ? <Van /> : kind === 'auto' ? <Auto /> : <Car kind={kind} />}
+      {isVan ? <Van premium={kind === 'luxury_van'} /> : kind === 'auto' ? <Auto /> : <Car kind={kind} />}
     </Svg>
   )
 }

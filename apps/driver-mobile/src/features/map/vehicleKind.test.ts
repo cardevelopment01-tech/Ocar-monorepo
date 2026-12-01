@@ -8,13 +8,19 @@ import { MARKER_DP, vehicleKindOf, type VehicleKind } from './vehicleKind'
 // or the wrong size (the marker would then be blank or scaled wrongly); why_new=the driver map drew one generic SVG car for everyone;
 // seam=none (pure mapping plus file headers); no_claim=how an image looks.
 
-const KINDS: VehicleKind[] = ['hatchback', 'sedan', 'suv', 'luxury', 'van', 'auto']
+const KINDS: VehicleKind[] = ['hatchback', 'sedan', 'suv', 'luxury', 'van', 'luxury_van', 'auto']
 const dir = join(__dirname, '../../../assets/map')
 
 describe('vehicleKindOf', () => {
   it.each([
-    ['hatchback', 'hatchback'], ['sedan', 'sedan'], ['suv', 'suv'], ['luxury', 'luxury'], ['van', 'van'],
+    ['hatchback', 'hatchback'], ['sedan', 'sedan'], ['suv', 'suv'], ['luxury', 'luxury'], ['van', 'van'], ['luxury_van', 'luxury_van'],
   ])('%s draws as %s', (slug, kind) => { expect(vehicleKindOf(slug)).toBe(kind) })
+
+  it('the Luxury Van is its own kind, not the Luxury SUV and not the plain Van (an older hyphenated slug is not a kind of its own)', () => {
+    expect(vehicleKindOf('luxury_van')).not.toBe(vehicleKindOf('luxury'))
+    expect(vehicleKindOf('luxury_van')).not.toBe(vehicleKindOf('van'))
+    expect(vehicleKindOf('luxury-van')).toBe('sedan')
+  })
 
   it('both auto rickshaw slugs (live "auto", migration "auto_rickshaw") draw as an auto', () => {
     expect(vehicleKindOf('auto')).toBe('auto')

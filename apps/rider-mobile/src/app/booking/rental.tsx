@@ -25,9 +25,9 @@ import { PriceChangedBanner } from '@/features/offers/PriceChangedBanner'
 import { useOfferPreview } from '@/features/offers/useOfferPreview'
 import { bookAmount, bookingOfferFields, formatRupees, type CouponLineState, couponLineState, parseOfferNotApplicable, parsePriceChanged, priceChangedMessage, rentalPreviewRequest } from '@/features/offers/offerModel'
 
-// Luxury is an ordinary row in the list; it only carries a small gold Premium chip after the seat count.
+// Luxury and Luxury Van are ordinary rows in the list; they only carry a small gold Premium chip after the seat count.
 function isPremiumSlug(slug: string) {
-  return slug === 'luxury'
+  return slug === 'luxury' || slug === 'luxury_van'
 }
 
 // Matches web's /rental ("City Rides", apps/user/app/(main)/rental/page.tsx) --

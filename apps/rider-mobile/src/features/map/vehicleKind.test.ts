@@ -6,9 +6,14 @@ import { vehicleKindOf } from './vehicleKind'
 // why_new=per-category map icons; seam=none (pure mapping); no_claim=how an icon looks.
 describe('vehicleKindOf', () => {
   it.each([
-    ['hatchback', 'hatchback'], ['sedan', 'sedan'], ['suv', 'suv'], ['luxury', 'luxury'], ['van', 'van'],
+    ['hatchback', 'hatchback'], ['sedan', 'sedan'], ['suv', 'suv'], ['luxury', 'luxury'], ['van', 'van'], ['luxury_van', 'luxury_van'],
   ])('%s draws as %s', (slug, kind) => {
     expect(vehicleKindOf(slug)).toBe(kind)
+  })
+  it('the Luxury Van is its own kind, not the Luxury SUV and not the plain Van (an older hyphenated slug is not a kind of its own)', () => {
+    expect(vehicleKindOf('luxury_van')).not.toBe(vehicleKindOf('luxury'))
+    expect(vehicleKindOf('luxury_van')).not.toBe(vehicleKindOf('van'))
+    expect(vehicleKindOf('luxury-van')).toBe('sedan')
   })
   it('both auto rickshaw slugs (live "auto", migration "auto_rickshaw") draw as an auto', () => {
     expect(vehicleKindOf('auto')).toBe('auto')
