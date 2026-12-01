@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { personNameSchema } from '@/lib/person-name'
+import { VEHICLE_LUGGAGE_MAX, VEHICLE_SEATS_MAX } from '@/constants/limits'
 
 const ALLOWED_COLORS = [
   'White', 'Black', 'Silver', 'Grey', 'Red', 'Blue',
@@ -57,8 +58,8 @@ export const vehicleInfoSchema = z.object({
     ),
   color: z.enum(ALLOWED_COLORS),
   fuel_type: z.enum(['petrol', 'diesel', 'cng', 'electric']),
-  seating_capacity: z.number().int().min(1).max(10),
-  luggage_capacity: z.number().int().min(0).max(10),
+  seating_capacity: z.number().int().min(1).max(VEHICLE_SEATS_MAX),
+  luggage_capacity: z.number().int().min(0).max(VEHICLE_LUGGAGE_MAX),
   ac_availability: z.boolean(),
   registration_date: z.string().optional(),
 })

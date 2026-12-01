@@ -5,6 +5,7 @@ import { Feather } from '@expo/vector-icons'
 import axios from 'axios'
 import { Button, colors, radii, spacing, typography, fonts, Text, VehicleIcon, getApiErrorMessage } from '@ocar/mobile-shared'
 import { useAuthStore } from '@/store/useAuthStore'
+import { vehicleValidationMessage } from '@/features/onboarding/vehicleError'
 import { onboardingApi, type VehicleBrand, type VehicleCategory, type VehicleInfoPayload, type VehicleModel } from '@/features/onboarding/api'
 import { VEHICLE_COLORS, fuelOptionsFor } from '@/features/onboarding/constants'
 import { OnboardingShell } from '@/features/onboarding/components/OnboardingShell'
@@ -146,7 +147,7 @@ export default function VehicleRegistrationScreen() {
     } catch (err) {
       const data = axios.isAxiosError(err) ? (err.response?.data as { code?: string; fields?: Record<string, string[]> } | undefined) : undefined
       if (data?.code === 'DUPLICATE_ENTRY') setError('This number plate is already registered. Contact support if this is your vehicle.')
-      else if (data?.code === 'VALIDATION_ERROR') setError(data.fields?.['number_plate']?.[0] ?? 'Please check your vehicle details.')
+      else if (data?.code === 'VALIDATION_ERROR') setError(vehicleValidationMessage(data.fields))
       else setError(getApiErrorMessage(err))
     } finally {
       setIsLoading(false)

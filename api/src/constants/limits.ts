@@ -242,3 +242,7 @@ export const RESERVATION_PICKUP_SPEED_KMH = 25
 /** A driver's last position only counts for drive-time maths when it is this recent; an older one (offline overnight) is ignored. */
 export const DRIVER_POSITION_FRESH_MIN = 10
 
+/** Most seats a vehicle category may have (a large traveller van is 17; this leaves room for a minibus). The driver vehicle step and the admin category form share it, so the admin can never save a category the driver step then refuses. */
+export const VEHICLE_SEATS_MAX = 60
+/** Most luggage bags a vehicle category may have. */
+export const VEHICLE_LUGGAGE_MAX = 50
