@@ -46,9 +46,12 @@ class LogicTest {
     assertEquals(Outcome.Retry, OutcomeMapper.map(-1, null, null))
   }
 
-  @Test fun duringARideOnlyHeartbeatsGoOut() {
-    val fix = Fix(20.0, 85.0, 10.0, null, null, 1L)
-    assertEquals(Ping.Heartbeat, PingPolicy.onFix(fix, 1_000L, 0L, true))
+  @Test fun duringARideAnAccurateFixGoesOutAsLocationAndARoughOneAsHeartbeatAtAnyAge() {
+    val good = Fix(20.0, 85.0, 10.0, null, null, 1L)
+    val rough = Fix(20.0, 85.0, 150.0, null, null, 1L)
+    assertEquals(Ping.Location(good), PingPolicy.onFix(good, 1_000L, 0L, true))
+    assertEquals(Ping.Heartbeat, PingPolicy.onFix(rough, 1_000L, 0L, true))
+    assertEquals(Ping.Heartbeat, PingPolicy.onFix(rough, 500_000L, 1_000L, true)) // the 2-minute rough-fix rule is for idle drivers only
   }
 
   @Test fun anAccurateFixIsSentAsLocationAndARoughOneAsHeartbeatUntilTwoMinutes() {
