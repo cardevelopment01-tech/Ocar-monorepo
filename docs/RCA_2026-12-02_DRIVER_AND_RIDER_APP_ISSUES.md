@@ -92,11 +92,12 @@ Operational steps are in `docs/OPS_RUNBOOK.md`.
 **First production evidence** (`app_logs`, from 06:30 UTC on 2 Dec): 10 ping tokens issued to 2 drivers, 15 pings accepted with `writer: native`, every ping request answered 200, no failures. A phone gets its token when it goes online or re-syncs its session, so drivers who were already online when the settings changed start later.
 
 **Not verified.** Other phone brands, a 30-minute screen-off test, and the case where the app is swiped from recents.
+
 **Next.** Check the failure rate and the number of drivers on the pinger each day (runbook: "Unhealthy pinger loop"). Stop by switching `native_pinger_enabled` off if more than 5% of pings fail once many drivers are on it. See the runbook section "Native pinger (driver app keep-alive)".
 
 ---
 
 ## Release and process notes from the same period
+
 - `main` CI went red on 1 Dec UTC because a fleet-report test used a fixed date equal to that day. Fixed with relative dates (#437).
 - A production deploy started while CI on `main` was still running fails at "Detect relevant changes" with "CI has not passed on <sha>". Nothing is deployed. Wait for CI to finish, then run it again.
-- A first "fixed" emulator test ran stale code because Metro did not see a new file. Restart Metro with `--clear` after adding a file and check the served bundle.
