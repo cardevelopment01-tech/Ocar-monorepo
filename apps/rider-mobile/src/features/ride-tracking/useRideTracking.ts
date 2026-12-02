@@ -212,7 +212,14 @@ export function useRideTracking(rideId: string) {
       lastPollAt.current = now
       void loadRide()
     }, 4_000)
-    return () => clearInterval(id)
+    // Coming back to the app: refresh at once instead of waiting for the poll. A socket kept alive through a short
+    // background can look connected while its network died; no 'connect' event fires then, so nothing else would refetch.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return
+      lastPollAt.current = Date.now()
+      void loadRide()
+    })
+    return () => { clearInterval(id); sub.remove() }
   }, [rideLive, loadRide])
 
   // Route + live ETA -- same leg selection AND waypoint-detour behavior as
