@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Dimensions, Linking, Pressable, ScrollView, StyleSheet, Vibration, View } from 'react-native'
+import { Dimensions, Pressable, ScrollView, StyleSheet, Vibration, View } from 'react-native'
 import * as Location from 'expo-location'
 import MapView from 'react-native-maps'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -27,6 +27,7 @@ import { useVehicleKind } from '@/features/map/useVehicleKind'
 import { MARKER_DP } from '@/features/map/vehicleKind'
 import { fetchReverseGeocode } from '@/features/map/api'
 import { useDriverLivePosition } from '@/features/active-ride/useDriverLivePosition'
+import { openExternalNav } from '@/features/active-ride/openExternalNav'
 import { INITIAL_RECENTER, nextRecenter, type RecenterState } from '@/features/map/recenter'
 import { useReservations } from '@/features/reservations/useReservations'
 import { UpcomingBookingCard } from '@/features/reservations/UpcomingBookingCard'
@@ -117,7 +118,7 @@ export default function HomeScreen() {
   function navigateToPickup() {
     if (nextBooking?.pickupLat == null || nextBooking.pickupLng == null) return
     const { pickupLat: lat, pickupLng: lng } = nextBooking
-    Linking.openURL(`google.navigation:q=${lat},${lng}&mode=d`).catch(() => Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`).catch(() => {}))
+    void openExternalNav(lat, lng)
   }
   const socketConnected = useSocketConnected()
   const showReconnecting = isOnline && !socketConnected

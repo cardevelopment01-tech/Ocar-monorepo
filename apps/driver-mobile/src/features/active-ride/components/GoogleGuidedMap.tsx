@@ -18,6 +18,7 @@ import { markStopArrived, markStopStatus } from '../api'
 import { useAlertPrefsStore } from '@/store/useAlertPrefsStore'
 import { guidanceAudioFlags } from '../guidanceAudio'
 import { curbWaypoint } from '../guidanceWaypoint'
+import { openExternalNav } from '../openExternalNav'
 
 export type GuidedStop = { sequence: number; lat: number; lng: number }
 
@@ -112,7 +113,12 @@ function GuidedMapInner({ rideId, destination, stops = [], meterWait = false, cu
     async function init() {
       if (!destination) return
       const accepted = await navigationController.showTermsAndConditionsDialog().catch(() => false)
-      if (!accepted || cancelled) return
+      if (cancelled) return
+      if (!accepted) {
+        // Declined (or the dialog errored): previously left the screen blank on "initializing" forever.
+        setStatus('failed')
+        return
+      }
       const sessionStatus = await navigationController.init().catch(() => null)
       if (cancelled) return
       if (sessionStatus !== NavigationSessionStatus.OK) {
@@ -175,12 +181,15 @@ function GuidedMapInner({ rideId, destination, stops = [], meterWait = false, cu
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the stops list only
   }, [stops])
 
-  // Init failure (no network, quota exhausted, region unsupported) -- fall back to the
-  // DIY view rather than leaving the driver on a blank/broken guided screen. Matches the
-  // plan's "silently fall back to diy" decision (driver-mobile-nav-mode-design.md).
+  // Init failure (no network, quota exhausted, region unsupported, terms declined) -- the
+  // driver tapped Navigate and expects a map, so hand off to the external Maps app (best
+  // effort) before returning to the DIY view, instead of silently doing nothing.
   useEffect(() => {
-    if (status === 'failed') onClose()
-  }, [status, onClose])
+    if (status !== 'failed') return
+    if (destination) void openExternalNav(destination[0], destination[1])
+    onClose()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once on the failed transition
+  }, [status])
 
   return (
     // Native nav UI (turn banner, ETA card) ignores mapPadding and draws edge-to-edge, so the

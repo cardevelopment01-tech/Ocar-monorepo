@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Linking, Platform, StyleSheet, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import { Feather } from '@expo/vector-icons'
 import { colors, gradientPrimary, radii, spacing, typography, fonts, Text, getApiErrorMessage } from '@ocar/mobile-shared'
 import { triggerMaskedCall } from '../api'
+import { openExternalNav } from '../openExternalNav'
 import { PressableScale } from './PressableScale'
 
 export type RiderActionsRowProps = {
@@ -50,27 +51,10 @@ export function RiderActionsRow({ rideId, riderName, navigateTo, unreadChatCount
     }
   }
 
-  // Native deep-link schemes skip Google Maps' address-confirm screen and drop the
-  // driver straight into turn-by-turn -- the plain web directions URL (previous
-  // behavior) requires one extra "Start" tap on Maps' side. canOpenURL for
-  // comgooglemaps:// on iOS only resolves true if LSApplicationQueriesSchemes lists
-  // it (app.json) -- without that entry iOS always reports the app as absent.
-  async function handleNavigate() {
-    const [lat, lng] = navigateTo
-    const nativeUrl =
-      Platform.OS === 'android'
-        ? `google.navigation:q=${lat},${lng}&mode=d`
-        : `comgooglemaps://?daddr=${lat},${lng}&directionsmode=driving`
-    const webUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`
-    try {
-      if (await Linking.canOpenURL(nativeUrl)) {
-        await Linking.openURL(nativeUrl)
-        return
-      }
-    } catch {
-      // fall through to the universal web link below
-    }
-    Linking.openURL(webUrl)
+  // Native deep-link schemes skip Google Maps' address-confirm screen and drop the driver
+  // straight into turn-by-turn. See openExternalNav for why there is no canOpenURL gate.
+  function handleNavigate() {
+    void openExternalNav(navigateTo[0], navigateTo[1])
   }
 
   const status = callError ?? callNote
