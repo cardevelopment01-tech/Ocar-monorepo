@@ -21,6 +21,7 @@ import { withTripWindow } from '@/lib/trip-window'
 import { packagePricing } from '@/modules/packages/package-money'
 import { getPackageGstPercent } from '@/modules/packages/packages.service'
 import { hasAllRequiredDocsApproved, findDriverById } from '@/modules/drivers/drivers.repository'
+import { getDeviceHealth } from '@/modules/drivers/device-health.repository'
 import { checkCategoryCapacity } from '@/modules/vehicles/category-capacity'
 import { checkCategorySlug, checkCategorySlugChange } from '@/modules/vehicles/category-slug'
 
@@ -124,7 +125,7 @@ export async function getDriver(id: bigint) {
   const driver = await repo.getDriverById(id)
   if (!driver) throw createHttpError(AppErrors.NOT_FOUND)
 
-  const [signedDocs, signedVehicleDocs] = await Promise.all([
+  const [signedDocs, signedVehicleDocs, deviceHealth] = await Promise.all([
     Promise.all(driver.documents.map(async (doc) => ({
       ...doc,
       file_url: await getPresignedUrl(doc.file_url),
@@ -133,9 +134,11 @@ export async function getDriver(id: bigint) {
       ...doc,
       file_url: await getPresignedUrl(doc.file_url),
     }))),
+    // The phone and tracking panel is a diagnostic: if it cannot be read the driver page still opens, without it.
+    getDeviceHealth(id).catch((err: unknown) => { logger.warn({ err, driverId: id.toString() }, 'driver device health not read'); return null }),
   ])
 
-  return { ...driver, documents: signedDocs, vehicle_documents: signedVehicleDocs }
+  return { ...driver, documents: signedDocs, vehicle_documents: signedVehicleDocs, device_health: deviceHealth }
 }
 
 export async function listDriverRides(driverId: bigint, query: { page?: number; limit?: number }) {

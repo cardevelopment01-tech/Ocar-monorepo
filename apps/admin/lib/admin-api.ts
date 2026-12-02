@@ -1,4 +1,5 @@
 import api from './api'
+import type { DeviceHealth } from './device-health-model'
 
 export type DriverStatus = 'pending_docs' | 'pending_approval' | 'active' | 'suspended' | 'banned' | 'docs_rejected'
 
@@ -111,6 +112,8 @@ export interface DriverDetail {
   ratings: { id: string; score: number; comment: string | null; created_at: string; ride_id: string; tags: string[] }[]
   warnings: { id: string; category: string; severity: string; description: string; acknowledged_at: string | null; expires_at: string | null; created_at: string; issued_by_email: string | null }[]
   recent_rides: { id: string; status: string; ride_type: string; requested_at: string; completed_at: string | null; fare: string | null; user_name: string }[]
+  /** What the driver's app last reported about the phone and tracking; null until it reports (app 1.5.0 or newer). */
+  device_health: DeviceHealth | null
 }
 
 export interface DriversResponse {
