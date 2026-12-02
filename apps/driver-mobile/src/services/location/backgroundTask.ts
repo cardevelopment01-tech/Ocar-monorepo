@@ -115,10 +115,22 @@ export function ensureRideIntervalSubscription(): void {
   if (hadRide) void applyProfile(true)
 }
 
+// Why the last start of the location service failed (null once one succeeds). Read when the app reports a `not_running` health event,
+// so the server log names the cause instead of leaving it only in Sentry.
+let lastStartError: string | null = null
+export function getLastStartError(): string | null { return lastStartError }
+
 export async function startBackgroundTracking(): Promise<void> {
   const hasRide = !!useDriverSessionStore.getState().activeRide
   currentProfileKey = hasRide ? 'active' : 'idle'
-  await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, taskOptions(hasRide))
+  try {
+    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, taskOptions(hasRide))
+    lastStartError = null
+  } catch (err) {
+    const e = err as { code?: unknown; message?: unknown }
+    lastStartError = `${typeof e?.code === 'string' ? e.code + ': ' : ''}${typeof e?.message === 'string' ? e.message : String(err)}`.slice(0, 60)
+    throw err
+  }
   // The start takes seconds on a real phone and Go online no longer waits for it, so the driver can go offline meanwhile; stopping now
   // is what stops the foreground service for them (the offline flow already ran its own stop, before this start finished).
   if (!useDriverSessionStore.getState().isOnline) {

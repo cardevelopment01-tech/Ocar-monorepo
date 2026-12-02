@@ -44,4 +44,11 @@ describe('trackingIssueData', () => {
     expect(trackingIssueData('no_signal', 200_000, 190_000, { probe: 'ok', tookS: 3, accuracyM: 25 })).toEqual({ issue: 'no_signal', sinceOnlineS: 200, fixAgeS: 190, probe: 'ok', probeTookS: 3, probeAccuracyM: 25 })
     expect(trackingIssueData('permission', 1000, null, null)).toMatchObject({ issue: 'permission', probe: 'not_run', fixAgeS: null })
   })
+
+  it('adds the start error only when there is one, cut to the 60 characters the server accepts', () => {
+    expect(trackingIssueData('not_running', 1000, null, null)).not.toHaveProperty('startError')
+    expect(trackingIssueData('not_running', 1000, null, null, null)).not.toHaveProperty('startError')
+    expect(trackingIssueData('not_running', 1000, null, null, 'ERR_X: boom')).toMatchObject({ startError: 'ERR_X: boom' })
+    expect((trackingIssueData('not_running', 1000, null, null, 'x'.repeat(200)).startError as string).length).toBe(60)
+  })
 })
