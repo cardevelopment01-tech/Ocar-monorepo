@@ -527,6 +527,62 @@ wallet/rides/admin, and the PayU money routes (SDK signer + confirm, return redi
 harmless calls; any failure rolls the idle color back with nothing user-facing changed. Add a check there
 when you add a route whose absence would be a silent outage.
 
+**If a production deploy fails at "Detect relevant changes"** with `CI has not passed on <sha>`: CI on `main` is still running (or failed).
+Nothing was built or deployed. Wait for CI on that commit to finish, then run Deploy again (Actions > Deploy > Run workflow, environment `prd`, on `main`).
+Past root causes of app and release issues are written up in `docs/RCA_2026-12-02_DRIVER_AND_RIDER_APP_ISSUES.md`.
+
+## Mobile releases (Play): driver and rider
+
+Built locally (no EAS) and uploaded by the owner. The API must stay compatible with old app versions (nothing rolls back on a phone).
+
+**Version rules.** Ask the owner what is on Play before choosing numbers; never infer them from the repo.
+1. `versionCode` must be strictly above every code ever uploaded for that app; never reuse or lower one.
+2. `versionName` must be unique per upload and increasing. The server and support see only the name (`X-App-Version`).
+3. Bump in `apps/<app>-mobile/app.json` in a PR, merge it to `main`, and build from that `main`.
+4. A file built but never uploaded may be replaced; rename the old one `DO-NOT-UPLOAD_...` so it cannot be uploaded by mistake.
+State after the 2 Dec 2026 builds: driver 1.5.1 (8), rider 1.4.2 (8), both built and verified, awaiting upload. Last confirmed on Play: driver 1.5.0 (7), rider 1.4.0 (6). The next builds must be code 9 or higher.
+
+**Build** (the recipe is in the owner's notes; the points that bite):
+- Export a clean `main` (`git archive origin/main`) into a short folder (Windows long paths). Never use a working checkout: its `.env` / `.env.local` point the app at the emulator (`http://10.0.2.2:4000`) and would ship.
+- Copy each app's `google-services.json` (untracked); hoisted install (`pnpm install --no-frozen-lockfile --config.node-linker=hoisted`); `expo prebuild --platform android --clean --no-install`; `org.gradle.jvmargs=-Xmx4096m`, `org.gradle.parallel=false`.
+- `EXPO_PUBLIC_PAYU_ENV=prod NODE_ENV=production`, then `gradlew bundleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon` (driver about 20 minutes, rider about 30 when the machine is busy). Needs about 10 GB of free disk and several GB of free RAM: do not run an emulator at the same time.
+- Signed by the `withReleaseSigning` plugin from `~/.gradle/gradle.properties` (`OCAR_UPLOAD_*`); keystore `C:/keys/ocar-upload.jks`.
+
+**Verify every file before handing it over:**
+- `keytool -printcert -jarfile app.aab`: SHA-1 `25:89:08:2C:03:59:5A:5C:4F:97:C5:97:C9:E5:E7:47:A9:CB:1C:1E`.
+- `base/assets/app.config` inside the bundle: the version, `versionCode` and `package` (`com.ocarindia.driver` / `com.ocarindia.rider`).
+- The production API address (`api.ocarindia.com`) is present. `10.0.2.2` appears once, inside a library's table of well-known IP addresses (`classes*.dex`); that is normal. Anywhere else, stop.
+- Both patches applied in the installed packages: `react-native-maps` (rider, `Ocar patch` in `MapMarker.java`) and `expo-audio` (driver, `Ocar patch` in `AudioPlayer.kt`, the alarm-volume patch).
+- Name the file `<app>-<version>-vc<code>-<date>.aab` and record its sha256.
+
+**After uploading to Play**, once the build is live to users, turn on the update prompt (next section).
+
+## Update prompt (app update available / required)
+
+The apps ask `GET /api/v1/app/version-policy?app=<driver|rider>&platform=android&version=<x.y.z>` on launch, when brought to the foreground and at most every 30 minutes. The answer decides what a user sees:
+
+| Installed version | Result |
+|---|---|
+| Below `app_update_<app>_android_min` | Hard "update required" screen; blocks the app. A 426 `UPGRADE_REQUIRED` answer to something the user starts (booking, going online) shows the same screen at once |
+| Below `app_update_<app>_android_recommended` | Soft "update available" sheet; can be snoozed 72 hours; on a Play install the update downloads inside the app |
+| Otherwise, or `app_update_enabled` is `false` | Nothing |
+
+Settings: Admin > Config > System Config. They are read live and take effect within about 30 seconds. Both `_min` and `_recommended` default to `0.0.0`, which means **no prompt at all**.
+
+- **To prompt for a new build:** set `app_update_driver_android_recommended` (and the rider one) to the new version only **after** it is live on Play to the users it is meant for; otherwise people are told to update to something they cannot get.
+- **`_min` blocks everyone below it.** Raise it only when old versions must stop working (an incompatible API change), and not before most users have updated.
+- **Kill switch:** `app_update_enabled` = `false` stops every prompt, including the hard block.
+- A driver is not interrupted while online, in a ride, in a session or looking at a request; the sheet appears when they are offline.
+- The Play link the apps fall back to (an app without Play's in-app update) is fixed in the server: `https://play.google.com/store/apps/details?id=com.ocarindia.<app>`.
+- Builds from the 6 Nov 2026 uploads onward (driver 1.2.0, rider 1.1.0) have the gate; older installs cannot be prompted.
+- Check what production answers: `curl "https://api.ocarindia.com/api/v1/app/version-policy?app=driver&platform=android&version=1.0.0"`.
+
+## A new vehicle category does not show for riders, or blocks onboarding
+
+- **Rider does not see the category for a city ride:** it needs a rate card for that ride type. `POST /api/v1/pricing/estimate` with the category and `trip_mode: city` must return a price; `CITY_RIDE_UNAVAILABLE` or `No rate card for category N / one_way` means a card is missing. Add it in Admin > Config > Rate cards. A rate card with "All cities" applies to any city without its own.
+- **Driver cannot finish the vehicle step:** seats are limited to 1 to 60 and bags to 0 to 50 (`VEHICLE_SEATS_MAX`, `VEHICLE_LUGGAGE_MAX`); the error says which field.
+- Category slugs use lowercase letters, digits and underscores; the built-in slugs cannot be renamed or reused.
+
 ## Web deploys (Vercel, admin / driver / user): setup
 
 The three web apps deploy from GitHub Actions (`.github/workflows/deploy-web.yml`), not from
