@@ -186,7 +186,12 @@ function GuidedMapInner({ rideId, destination, stops = [], meterWait = false, cu
   // effort) before returning to the DIY view, instead of silently doing nothing.
   useEffect(() => {
     if (status !== 'failed') return
-    if (destination) void openExternalNav(destination[0], destination[1])
+    // One leg at a time: the next pending stop, else the destination. External Maps links can't
+    // carry our stop list (the native scheme has no waypoints, web links cap at 3 on mobile),
+    // and each stop is marked arrived in this app anyway, so the driver re-taps Navigate per leg.
+    const next = stopsRef.current[0]
+    const target: [number, number] | null = next ? [next.lat, next.lng] : destination
+    if (target) void openExternalNav(target[0], target[1])
     onClose()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once on the failed transition
   }, [status])
