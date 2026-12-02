@@ -508,15 +508,14 @@ What exists, as read from AWS and Terraform on 2 December 2026.
 
 | Data | Where | Protection |
 |---|---|---|
-| Database (all rides, users, payments, wallets, settings) | RDS `ocar-prd-db`: PostgreSQL 18.4, `db.t4g.medium`, Multi-AZ, encrypted, 200 GB growing to 500 GB, deletion protection on | Automated backups kept **14 days**: a snapshot every night in the 20:58-21:28 UTC window (`rds:ocar-prd-db-YYYY-MM-DD-HH-MM`) plus transaction logs, so the database can be restored to **any second in the last 14 days**. The newest restorable time was 06:59 UTC on 2 Dec. Manual snapshots from October also exist (for example `ocar-prd-db-manual-20261030-0826`) and stay until deleted |
+| Database (rides, users, payments, wallets, settings) | RDS `ocar-prd-db`: PostgreSQL 18.4, `db.t4g.medium`, Multi-AZ, encrypted, 200 GB growing to 500 GB, deletion protection on | Automated backups kept **14 days**: a snapshot every night in the 20:58-21:28 UTC window (`rds:ocar-prd-db-YYYY-MM-DD-HH-MM`) plus transaction logs, so the database can be restored to **any second in the last 14 days**. The newest restorable time was 06:59 UTC on 2 Dec. Manual snapshots from October also exist (for example `ocar-prd-db-manual-20261030-0826`) and stay until deleted |
 | Driver documents and photos | S3 bucket `ocar-prd` | Versioning on. Current files never expire; replaced or deleted copies are kept 90 days (`s3-documents.tf`) |
-| Logs and metrics | S3 `ocar-prd-logs-archive` | Logs 190 days, metrics 90 days |
-| Audit log | Table `admin_audit_log` plus a nightly copy under `audit-archive/` in the bucket named by `S3_BUCKET_NAME` | See "Admin audit trail" |
+| Logs and metrics | S3 `ocar-prd-logs-archive` | Logs expire after 190 days, metrics after 90 days (`s3-logs-archive.tf`) |
+| Audit log | Table `admin_audit_log`, plus a nightly copy under `audit-archive/` in the bucket named by `S3_BUCKET_NAME` | See "Admin audit trail" |
 | API settings and secrets | SSM `/ocar/prd/api-env` | SSM keeps earlier versions: `aws ssm get-parameter-history --name /ocar/prd/api-env --with-decryption` |
-| Terraform state | S3 `ocar-terraform-state` | Not reviewed here |
-| **Redis (queues, cache, in-flight state)** | ElastiCache `ocar-prd-valkey` | **None.** One node, no replica, no snapshots. See "Redis" |
+| Redis (queues, cache, in-flight state) | ElastiCache `ocar-prd-valkey` | None: one node, no replica, no snapshots. See "Redis" |
 
-Multi-AZ protects against a failed server or Availability Zone (automatic failover). It is **not** a backup: a bad write or deleted rows replicate to the standby at once.
+Multi-AZ keeps a standby that takes over if the server or its Availability Zone fails. It is not a backup: a bad write or deleted rows are copied to the standby at once.
 
 **Take a manual snapshot before any risky database change** (additive, safe):
 ```bash
@@ -524,7 +523,7 @@ aws rds create-db-snapshot --db-instance-identifier ocar-prd-db \
   --db-snapshot-identifier ocar-prd-db-manual-$(date -u +%Y%m%d-%H%M)
 ```
 
-**Restore: always to a new instance, never over the live one.** Read the subnet group and security groups from the live instance first
+**Restore to a new instance, never over the live one.** Read the subnet group and security groups from the live instance first
 (`aws rds describe-db-instances --db-instance-identifier ocar-prd-db`) and use the same ones:
 ```bash
 aws rds restore-db-instance-to-point-in-time \
@@ -533,109 +532,87 @@ aws rds restore-db-instance-to-point-in-time \
   --restore-time 2026-12-02T05:30:00Z \
   --db-subnet-group-name <same as the live instance> --vpc-security-group-ids <same as the live instance> \
   --db-instance-class db.t4g.medium --no-multi-az
-# or from a snapshot:  aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier <id> --db-instance-identifier ...
+# from a snapshot instead:  aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier <id> --db-instance-identifier ...
 ```
 Then connect to the restored instance, check the data, and copy back only what is needed (`pg_dump` of the affected tables, then fix the live database).
-That is the normal recovery for deleted or corrupted rows.
 
-**Replacing the live database with a restored one is not scripted.** The servers read the database host from RDS **at boot**, by instance identifier
-(`infra/terraform/templates/user_data.sh.tpl`), and the instance is managed by Terraform (`rds.tf`). Using a restored instance as the live one means
-changing the identifier Terraform passes to the launch template, applying it, and replacing the servers. Plan it as an infra change (see "Make any other
-infra change") and keep the old instance until the new one is verified. No rehearsed procedure is recorded in the repository.
-
-**To fill in (not in the repository):**
-- Recovery point objective (how much data loss is acceptable): _______
-- Recovery time objective (how long recovery may take): _______
-- Date and result of the last restore test: _______ (none recorded)
+The servers read the database host from RDS **at boot**, by instance identifier (`infra/terraform/templates/user_data.sh.tpl`), and the instance is managed by Terraform
+(`rds.tf`). A restored instance therefore does not become the live database by itself; replacing the live database is an infra change (see "Make any other infra change").
 
 ## Redis (ElastiCache Valkey)
 
-`ocar-prd-valkey`: Valkey 8, **one `cache.t4g.micro` node, no replica, automatic failover off, no snapshots**, encryption in transit and at rest, eviction
-policy `noeviction` (BullMQ needs job data to never be evicted; when memory is full, writes fail instead). It is a single point of failure.
+`ocar-prd-valkey` (read from AWS and `elasticache.tf`): Valkey 8, **one `cache.t4g.micro` node, no replica, automatic failover off, no snapshots**, encrypted in transit
+and at rest, eviction policy `noeviction` (BullMQ needs job data never to be evicted; when memory is full, writes fail instead). Adding a replica or a larger node is an
+open decision (`TODO(decide)` in `prd.tfvars`).
 
-**What uses it** (from `api/src`): the job queues (12 BullMQ queues, including dispatch, push, notifications, payments, settlements) and every repeating job
-schedule; sign-in codes and their attempt counters and lockouts (`lib/otp.ts`); ride dispatch state (`ride:ack`, `ride:gone`, `ride:push_sent`, ride payment
-and wallet top-up order bindings); driver heartbeat and idle-sweep markers; request rate-limit counters; reference-data and route caches; and WebSocket
-delivery between servers (`@socket.io/redis-streams-adapter`). Durable records (rides, payments, `wallet_topup_orders`) are in PostgreSQL, not Redis.
+**What uses it** (from `api/src`): the job queues (12 BullMQ queues, including dispatch, push, notifications, payments and settlements) and every repeating job schedule;
+sign-in codes with their attempt counters and lockouts (`lib/otp.ts`); ride dispatch state (`ride:ack`, `ride:gone`, `ride:push_sent`, ride payment and wallet top-up
+order bindings); driver heartbeat and idle-sweep markers; request rate-limit counters; reference-data and route caches; and WebSocket delivery between servers
+(`@socket.io/redis-streams-adapter`). Durable records (rides, payments, `wallet_topup_orders`) are in PostgreSQL.
 
-**How the API behaves when Redis is unreachable** (from the code, not tested for this runbook):
-- `GET /health` still answers HTTP 200: read the body, `"redis":"error"` is the signal. The deploy smoke test checks it.
-- Queue work stops (nothing is sent, dispatched or settled) and resumes by itself when Redis returns; the client retries with back-off up to 2 seconds.
-- Sign-in codes cannot be stored or checked, so sign-in fails.
-- Rate limiting is skipped (`passOnStoreError`), and Reports run without the cache.
-- Live updates between servers stop.
+**Behaviour in the code when Redis is unreachable:**
+- `GET /health` still answers HTTP 200. Read the body: `"redis":"error"` is the signal, and the deploy smoke test checks it.
+- The client retries with back-off up to 2 seconds. Single commands time out after 1 second.
+- Request rate limiting is skipped (`passOnStoreError`), and Reports run without the cache.
 
-**If Redis loses its data** (node replaced or restarted; nothing is restored because there are no snapshots):
-1. Check the node: `aws elasticache describe-replication-groups --replication-group-id ocar-prd-valkey` (status `available`) and the cache metrics in CloudWatch.
-2. The primary endpoint is the same after a node is replaced, and the API reconnects by itself (it retries with back-off).
-3. **Roll the API** (run Deploy for `prd`, or restart the containers). The repeating jobs are registered when each API server starts (`server.ts`), so a Redis that came
-   back empty has no schedules until a server starts again. Confirm with the log line `scheduler worker started` and `bullmq_queue_job_counts{queue="scheduler"}`.
-4. What is lost: queued and delayed jobs, in-flight dispatch state, one-time codes in progress and rate-limit counters. Recovered from the database by the
-   sweeps: scheduled rides (`sweep_scheduled_rides`), stuck rides (`sweep_stuck_rides`) and pending payments (`reconcile_pending_payments`).
-   Riders and drivers may need to retry a booking or a sign-in code.
-
-**Watch:** no alert on Redis memory or CPU exists in `infra/terraform/observability` at the time of writing. A `cache.t4g.micro` has under 1 GB of memory: check
-`DatabaseMemoryUsagePercentage` and `EngineCPUUtilization` in CloudWatch before a large broadcast or load test. Adding a replica (or a larger node) is an open decision
-(`TODO(decide)` in `prd.tfvars`).
+**If Redis loses its data** (for example the node is replaced; nothing is restored because there are no snapshots):
+1. Check the node: `aws elasticache describe-replication-groups --replication-group-id ocar-prd-valkey` (status `available`).
+2. The repeating jobs are registered when each API server starts (`api/src/server.ts`), and their schedules are stored in Redis. Roll the API (run Deploy for `prd`, or restart
+   the containers) so they are registered again. Confirm with the log line `scheduler worker started` and `bullmq_queue_job_counts{queue="scheduler"}`.
+3. What was in Redis is gone: queued and delayed jobs, in-flight dispatch state, one-time codes in progress, rate-limit counters.
 
 ## Scheduled jobs
 
-All repeating jobs are registered at API start (`api/src/server.ts`) and run on BullMQ workers. A schedule with no time zone uses the server clock, which is UTC
-(the compose file sets no `TZ`); the ones marked IST carry `Asia/Kolkata`. To see whether a queue is alive use `bullmq_queue_job_counts{queue=...}` in Grafana and the
-worker start lines in the logs.
+All repeating jobs are registered at API start (`api/src/server.ts`) and run on BullMQ workers. A schedule with no time zone uses the server clock, which is UTC (neither the
+Dockerfile, the compose file nor the API sets a time zone); the ones marked IST carry `Asia/Kolkata`. To see whether a queue is alive use `bullmq_queue_job_counts{queue=...}`
+in Grafana and the worker start lines in the logs.
 
 | Job (queue) | When | What it does |
 |---|---|---|
-| `sweep_stale_sos` (scheduler) | every 30 s | Reminds the on-call admin, then every admin, about SOS alerts nobody has acknowledged |
-| `sweep_scheduled_rides` (scheduler) | every 60 s | Dispatches advance bookings at pickup minus the buffer, reminders, early go-live of reserved bookings |
-| `sweep_stuck_rides` (cleanup) | every 60 s | Ride and idle-driver sweeps (stuck rides, dispatch watchdog, pausing and ending silent drivers) |
+| `sweep_stale_sos` (scheduler) | every 30 s | Pages all admins for SOS alerts still unacknowledged 5 or more minutes after they were triggered |
+| `sweep_scheduled_rides` (scheduler) | every 60 s | Safety net that dispatches any advance booking the delayed dispatch job missed; also advance-booking reminders and early go-live of reserved bookings |
+| `sweep_stuck_rides` (cleanup) | every 60 s | Stale requested, accepted and arrived rides, the dispatch watchdog, and pausing or ending silent drivers (`cleanup.worker.ts`) |
 | `sweep_offer_expiry` (scheduler) | every 60 s | Ends offers past their end date |
-| `sweep_dispute_sla` (scheduler) | every 5 min | Pages all admins about disputes past their deadline |
-| `reconcile_pending_payments` (payments) | every 5 min | Re-checks pending PayU and Razorpay payments, top-ups and package purchases |
+| `sweep_dispute_sla` (scheduler) | every 5 min | Pages all admins for disputes past `sla_due_at` that are not resolved or withdrawn |
+| `reconcile_pending_payments` (payments) | every 5 min | Re-checks pending PayU payments, wallet top-ups and package purchases (see "PayU collections") |
 | `submit_processing_settlements` (settlements) | every 5 min | Submits approved settlements to RazorpayX |
 | `sweep_offer_reservations` (scheduler) | every 10 min | Releases offer reservations whose ride never settled |
-| `clear_available_earnings` (settlements) | every 15 min | Moves driver earnings to available |
-| `check_credit_balance` (call-masking) | every 15 min | Checks the IVR (call masking) credit balance |
-| `sweep_kyc_reminders` (scheduler) | hourly | Onboarding reminders |
-| `sweep_document_expiry` (scheduler) | 04:00 UTC daily | Driver document expiry |
-| `run_scheduled_settlement_batch` (settlements) | 02:00 UTC daily | Daily settlement batch |
-| `issue_commission_invoices` (scheduler) | 02:30 IST daily | GST commission invoices for any ended period not yet invoiced |
-| `audit_verify_chain`, `audit_archive_day` (scheduler) | 03:10 and 03:40 IST daily | Audit log integrity check and S3 copy |
-| `admin_daily_digest` (scheduler) | 09:00 IST daily | Daily summary to admins |
-| `create_next_partition`, `purge_old_partitions` (partition-maintenance) | 03:00 and 03:30 UTC on the 25th | Creates next month's partitions; removes old ones |
-| `purge_old_notifications`, `purge_eta_shadow`, `purge_ride_shares`, `purge_auth_tables` (partition-maintenance) | 04:00, 04:15, 04:45 and 04:30 UTC daily | Retention clean-up |
+| `clear_available_earnings` (settlements) | every 15 min | Moves pending earnings to cleared |
+| `check_credit_balance` (call-masking) | every 15 min | Checks the IVR credit balance |
+| `sweep_kyc_reminders` (scheduler) | hourly | KYC reminders |
+| `sweep_document_expiry` (scheduler) | 04:00 UTC daily | Reminders for documents at 30, 15, 7 and 1 days to expiry, or expiring today |
+| `run_scheduled_settlement_batch` (settlements) | 02:00 UTC daily | Sweeps cleared earnings into settlements |
+| `issue_commission_invoices` (scheduler) | 02:30 IST daily | Invoices any ended period not yet invoiced |
+| `audit_verify_chain`, `audit_archive_day` (scheduler) | 03:10 and 03:40 IST daily | Audit log integrity check and S3 copy (see "Admin audit trail") |
+| `admin_daily_digest` (scheduler) | 09:00 IST daily | Daily summary to admins (see "Reports") |
+| `create_next_partition`, `purge_old_partitions` (partition-maintenance) | 03:00 and 03:30 UTC on the 25th | Creates the next partition; removes old ones |
+| `purge_old_notifications`, `purge_eta_shadow`, `purge_auth_tables`, `purge_ride_shares` (partition-maintenance) | 04:00, 04:15, 04:30 and 04:45 UTC daily | Purges old rows |
 
-**If a job has stopped:** check Redis first (see above), then that the worker started (`scheduler worker started` and the matching line for the queue), then the job's own error in
-Loki or `app_logs`. Most jobs are safe to run again (they are idempotent), so rolling the API is the usual fix.
+## Services the API depends on
 
-## When a vendor is down
+| Service | Used for | Configured in (`/ocar/prd/api-env` unless noted) |
+|---|---|---|
+| BulkSMSPlans | Sign-in codes, ride SMS, the IVR call-masking number | `BULKSMSPLANS_*` |
+| Firebase Cloud Messaging | Push, including the ride request ring on a locked phone | `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_KEY` |
+| PayU | Ride fares, wallet top-ups, package purchases | `PAYU_KEY`, `PAYU_SALT`, `PAYU_ENV` |
+| Razorpay / RazorpayX | Driver payouts | `RAZORPAY_*`, `RAZORPAYX_ACCOUNT_NUMBER` |
+| Google Maps Platform | Server side: address search, geocoding, routes (the apps carry their own map keys) | `GOOGLE_MAPS_API_KEY` |
+| AWS S3 | Driver documents and photos; broadcast pictures in a separate bucket | `S3_*`, `BROADCAST_IMAGE_BUCKET` |
+| AWS Rekognition | Driver selfie and plate checks | the API's AWS role |
+| Email: Google Workspace SMTP or Amazon SES | Admin invites | `EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_*`, `SES_*` |
+| Grafana Cloud | Dashboards and alerts | `infra/alloy/config.alloy`; credentials under SSM `/ocar/observability/*` |
+| GitHub: Actions and the GHCR image registry | Builds, deploys, the server image | repository secrets; SSM `/ocar/prd/ghcr-token` |
+| Vercel | The admin, driver and rider web apps | repository secrets `VERCEL_*`, `WEB_ENV_*` |
+| Sentry, PostHog | Crash reports and analytics in the mobile apps | public keys in each app's `.env.production` |
 
-| Service | Used for | Configured in (`/ocar/prd/api-env`) | When it is down |
-|---|---|---|---|
-| BulkSMSPlans | Sign-in codes, ride SMS, the IVR call-masking number | `BULKSMSPLANS_*` | Codes and SMS do not arrive; the send shows as failed in `notification_logs`. See "I never got the OTP". Call masking also needs credit: watch the 15-minute balance check |
-| Firebase Cloud Messaging | Push, including the loud ride request ring on a locked phone | `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_KEY` | Phones with the app open still get requests over the socket. Broadcasts retry a failing group 3 times, then show as refused (see Broadcasts) |
-| PayU | Ride fares, wallet top-ups, packages | `PAYU_KEY`, `PAYU_SALT`, `PAYU_ENV` | Payments stay pending; the reconcile sweep credits a captured payment later. See "PayU collections" |
-| Razorpay / RazorpayX | Driver payouts only | `RAZORPAY_*`, `RAZORPAYX_ACCOUNT_NUMBER` | Payouts wait |
-| Google Maps Platform | Server side: address search, geocoding and routes (the apps carry their own map keys) | `GOOGLE_MAPS_API_KEY` | No search suggestions; addresses show as coordinates |
-| AWS S3 | Driver documents and photos, broadcast pictures | `S3_*`, `BROADCAST_IMAGE_BUCKET` | Uploads and document viewing fail |
-| AWS Rekognition | Driver selfie and plate checks | the API's AWS role | The daily check still completes and is queued for review; no driver is stopped (see identity verification) |
-| Email (Google Workspace SMTP or Amazon SES) | Admin invites | `EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_*`, `SES_*` | The invite shows "Email failed"; copy the link and send it by hand (see Admin accounts) |
-| Grafana Cloud | Dashboards and alerts | Alloy config (`config.alloy`) | The API is unaffected and logs and metrics are still archived to S3 |
-| GitHub (Actions, GHCR image registry) | Builds, deploys, the server image | repo secrets, `/ocar/prd/ghcr-token` | A deploy or a newly started server cannot pull the image; running servers are unaffected |
-| Vercel | The admin, driver and rider web apps | `VERCEL_*` secrets | Web apps unavailable; the API and mobile apps are unaffected |
-| Sentry, PostHog | Crash reports and analytics in the mobile apps | public keys in each app's `.env.production` | Client side only; the API does not depend on them |
-
-## Escalation and access (fill in before sharing)
-
-This is not in the repository and only the account owner can complete it.
-
-- **Who is called, in what order, for a production incident:** _______
-- **Severity levels and expected response times:** _______
-- **Who holds access to** the AWS account, the GitHub organisation and repository admin, Vercel, Grafana Cloud, Google Play Console and the upload keystore,
-  the PayU and Razorpay dashboards, the SMS vendor, Firebase, and the domain registrar: _______
-- **Break-glass:** how someone with no access is given it in an emergency, and who approves: _______
-- **Where incidents are written up:** a new file under `docs/` named `INCIDENT_<date>_<short title>.md` (example: `docs/INCIDENT_2026-08-25_PROD_DB_AUTH_OUTAGE.md`),
-  with the symptom, timeline, root cause, fix and follow-ups. Customer-reported app issues go in an RCA file like `docs/RCA_2026-12-02_DRIVER_AND_RIDER_APP_ISSUES.md`.
+What a failure looks like, where this runbook already documents it:
+- **BulkSMSPlans:** the send is recorded as failed in `notification_logs` ("I never got the OTP"). The IVR credit balance is checked every 15 minutes.
+- **Firebase:** a broadcast group whose send fails is retried 3 times, then the person shows as refused (see "Broadcasts").
+- **PayU:** a payment stays pending until the reconcile sweep or the webhook settles it (see "PayU collections").
+- **Google Maps:** with no key the server returns no search suggestions and shows an address as its coordinates (`modules/geo/providers/google.provider.ts`).
+- **Rekognition:** the daily check still completes and is queued for review; no driver is stopped (see "Driver identity verification").
+- **Email:** an invite shows "Email failed"; copy the link and send it by hand (see "Admin accounts").
+- **Grafana Cloud:** logs and metrics are still written to S3 (see "Diagnose a failed blue/green deploy" and "Archived logs").
 
 ## Web deploys (Vercel, admin / driver / user): setup
 
@@ -1021,10 +998,7 @@ Staging is `stg`. Bring-up, changes (instance, database) and teardown are in `do
 
 - **Production deploys** are released by hand and run in the `prd` GitHub Environment, which has required reviewers and a deployment-branch policy.
   `stg` has no protection rules and deploys on every push to `develop`.
-- **`main` has no ruleset, and pull requests have been merged without an approving review**, so a review is not enforced. Whether required status checks
-  are set could not be read with the access used (the branch-protection API answered 404 for a non-admin account). A repository admin should confirm in
-  Settings > Branches and add protection if it is missing: require a pull request and the CI jobs `Lint`, `Typecheck API`, `Test API` and the three app typechecks.
+- **`main` has no ruleset, and pull requests have been merged without an approving review**, so a review is not enforced.
 - **The repository is public.** Nothing secret may be committed: secrets live in SSM and in GitHub Actions secrets. CI runs a Trivy scan for dependency
-  vulnerabilities (critical), and for misconfiguration and secrets (critical and high), on every push and pull request. GitHub's own secret scanning and
-  push protection are free on public repositories; confirm in Settings > Code security that both are on (not readable with the access used).
+  vulnerabilities (critical), and for misconfiguration and secrets (critical and high), on every push and pull request.
 - **Admin 2FA is not enforced** (see "Admin accounts").

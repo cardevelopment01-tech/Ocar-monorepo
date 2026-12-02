@@ -10,7 +10,7 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 | 2 | Rider is not asked for notification permission at the start | rider 1.4.2 (8) | When 1.4.2 reaches riders |
 | 3 | Update prompt never shows; its Play link was wrong | API deploy `d50c87e2` (link); admin settings (prompt) | Link: yes. Prompt: off until the settings are set |
 | 4 | A new vehicle category blocked driver onboarding, and was missing for riders | API deploy of 2 Dec | Yes |
-| 5 | Drivers paused for "Waiting for GPS" and going offline between rides | Native pinger (driver 1.5.1) plus server, and a longer idle-pause setting | Server: deployed. Pinger switched on 2 Dec for phones on 1.5.1; first pings confirmed |
+| 5 | Drivers paused for "Waiting for GPS" and going offline between rides | Native pinger (driver 1.5.1) plus server | Server: deployed. Pinger switched on 2 Dec for phones on 1.5.1; first pings confirmed |
 
 ---
 
@@ -46,7 +46,7 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 
 **How we know.** Emulator, Android 15, fresh app data and the permission revoked: after signing in, "Allow Ocar to send you notifications?" appeared over the Home screen.
 
-**Not verified.** On a real phone or from the release bundle; behaviour on Android 12 and older (no dialog exists there: notifications are on or off in Settings). A rider who taps "Don't allow" is not asked again by this call; the permissions screen and Home banner remain for that.
+**Not verified.** On a real phone or from the release bundle. The code asks for the dialog only on Android 13 and newer (`NOTIFICATION_DIALOG_MIN_API = 33` in `permissionRules.ts`).
 
 **How to check again.** Install fresh, sign in: the dialog appears right after the code is accepted.
 
@@ -79,20 +79,19 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 
 **Not verified.** In production for the real Luxury Van category: the City Ride rate card must be added there by an admin.
 
-## 5. Drivers paused for "Waiting for GPS" while the app was asleep
+## 5. Drivers paused for "Waiting for GPS" and going offline between rides
 
 **What drivers saw.** Drivers were paused by the server for silence (shown as "Waiting for GPS") and stopped receiving rides, including between rides.
 
-**Cause (summary).** When location pings stop reaching the server, the server pauses the driver after the idle-pause window (90 seconds by default). The pings stop when the phone puts the app's work to sleep. The design and the reasoning are in `docs/superpowers/specs/2026-11-30-native-driver-tracking-design.md`.
+**Cause (summary).** When location pings stop reaching the server, the server pauses the driver after the idle-pause window (90 seconds by default, `driver_idle_pause_seconds`). The design and the reasoning are in `docs/superpowers/specs/2026-11-30-native-driver-tracking-design.md`.
 
 **Response.** A native (Kotlin) keep-alive inside the app's location service sends a ping about every 30 seconds, plus a setting for how long a silent driver can still be matched. Designed to be rolled out by cohort and switched off instantly.
 
-**Status.** Server side deployed on 2 Dec (migration 167 applied). Driver 1.5.1 contains the pinger. It was switched on in the admin panel on 2 Dec; the owner reported setting `native_pinger_enabled` on, `native_pinger_percent` 100, `native_pinger_min_version` 1.5.1, `native_pinger_brands_off` `xiaomi,vivo` and `driver_idle_pause_seconds` 300 (not independently read back). Only phones on 1.5.1 can use it: 2 of 142 active drivers on 1 and 2 Dec.
+**Status.** Server side deployed on 2 Dec (migration 167 applied). Driver 1.5.1 contains the pinger. It was switched on in the admin panel on 2 Dec. Only phones on 1.5.1 can use it: 2 of 142 active drivers on 1 and 2 Dec.
 
 **First production evidence** (`app_logs`, from 06:30 UTC on 2 Dec): 10 ping tokens issued to 2 drivers, 15 pings accepted with `writer: native`, every ping request answered 200, no failures. A phone gets its token when it goes online or re-syncs its session, so drivers who were already online when the settings changed start later.
 
-**Not verified.** Other phone brands, a 30-minute screen-off test, and the case where the app is swiped from recents. The longer idle-pause helps every driver whatever app version they run; its effect on ride accept times has not been measured.
-
+**Not verified.** Other phone brands, a 30-minute screen-off test, and the case where the app is swiped from recents.
 **Next.** Check the failure rate and the number of drivers on the pinger each day (runbook: "Unhealthy pinger loop"). Stop by switching `native_pinger_enabled` off if more than 5% of pings fail once many drivers are on it. See the runbook section "Native pinger (driver app keep-alive)".
 
 ---
