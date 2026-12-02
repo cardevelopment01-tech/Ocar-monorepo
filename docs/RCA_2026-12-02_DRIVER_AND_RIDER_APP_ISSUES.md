@@ -2,7 +2,7 @@
 
 One entry per issue: what people saw, why it happened, how we know, what fixed it, where it stands, and how to check it again.
 Written 2026-12-02 from what was verified on that date. Dates are IST unless marked UTC. "Not verified" says what has not been seen on a real phone or in production.
-Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of each entry).
+Operational steps are in `docs/OPS_RUNBOOK.md`.
 
 | # | Issue | Fixed in | Live in production |
 |---|---|---|---|
