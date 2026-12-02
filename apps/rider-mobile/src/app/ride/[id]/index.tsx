@@ -51,7 +51,6 @@ import { confirmDialog } from '@/components/ui/confirm'
 // once the driver has arrived, "where do I pick you up" no longer applies.
 const PICKUP_EDITABLE_STATUSES = new Set(['requested', 'accepted'])
 
-const STALE_LOCATION_MS = 60 * 1000
 // Caps the docked sheet so the map always stays the dominant element, even
 // with "Trip details" expanded -- matches Uber's own half-screen sheet
 // ceiling (its Base design system caps a mobile sheet at collapsed/half/full,
@@ -84,7 +83,7 @@ export default function RideTrackingScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const {
-    ride, loading, loadError, socketConnected, driverCancelled, lastLocationAt,
+    ride, loading, loadError, socketConnected, driverCancelled, lastLocationAt, staleAfterMs,
     driverPos, driverHeading, driverHeadingKnown, pickup, drop, routePoints, eta, atPickup, driverLocated, unreadChatCount,
     fareDrift, dismissFareDrift, upgradeCategory, retry,
   } = useRideTracking(rideId)
@@ -105,12 +104,12 @@ export default function RideTrackingScreen() {
   const [stale, setStale] = useState(false)
   useEffect(() => {
     if (lastLocationAt == null) { setStale(false); return }
-    const remaining = lastLocationAt + STALE_LOCATION_MS - Date.now()
+    const remaining = lastLocationAt + staleAfterMs - Date.now()
     if (remaining <= 0) { setStale(true); return }
     setStale(false)
     const t = setTimeout(() => setStale(true), remaining)
     return () => clearTimeout(t)
-  }, [lastLocationAt])
+  }, [lastLocationAt, staleAfterMs])
 
   const storeLat = useLocationStore((s) => s.lat)
   const storeLng = useLocationStore((s) => s.lng)

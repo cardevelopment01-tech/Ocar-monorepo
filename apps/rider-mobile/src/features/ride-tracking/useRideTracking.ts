@@ -6,7 +6,7 @@ import { socket } from '@/services/socket'
 import { fetchRide, fetchRouteLeg, fetchUnreadChatCount } from './api'
 import type { DriverCancelInfo, RideDetailExtra } from './types'
 import { useFocusEffect } from 'expo-router'
-import { ON_ROUTE_M, shouldPoll, snapshotIsNewer, trimRoute, type LatLng } from './liveTracking'
+import { ON_ROUTE_M, POLL_MAX_MS, POLL_MS, LIVE_STALE_MS, shouldPoll, snapshotIsNewer, staleAfterMsFor, trimRoute, type LatLng } from './liveTracking'
 
 type DriverLocationTick = { lat: number; lng: number; heading?: number; speed_kmph?: number }
 type StatusUpdatePayload = {
@@ -49,6 +49,8 @@ export function useRideTracking(rideId: string) {
   const [socketConnected, setSocketConnected] = useState(socket.connected)
   const [driverCancelled, setDriverCancelled] = useState<DriverCancelInfo | null>(null)
   const [lastLocationAt, setLastLocationAt] = useState<number | null>(null)
+  // How long without a fix before the screen says the position is old (a stopped driver sends no fixes).
+  const [staleAfterMs, setStaleAfterMs] = useState(staleAfterMsFor(null))
   const [driverPos, setDriverPos] = useState<[number, number] | null>(null)
   // True only once we have a REAL driver fix (API snapshot or a live tick). driverPos alone can be the pickup
   // point used as a stand-in so the marker isn't at 0,0 -- routing/ETA from that would read "0 min · 0.0 km".
@@ -56,7 +58,7 @@ export function useRideTracking(rideId: string) {
   const [driverHeading, setDriverHeading] = useState(0)
   const [driverHeadingKnown, setDriverHeadingKnown] = useState(false)
   const [routeRaw, setRouteRaw] = useState<LatLng[]>([])
-  const routeIdx = useRef({ raw: null as LatLng[] | null, idx: 0 })
+  const routeIdx = useRef({ raw: null as LatLng[] | null, mode: '' as string, idx: 0 })
   const [eta, setEta] = useState<{ etaMin: number; distanceKm: number } | null>(null)
   const [unreadChatCount, setUnreadChatCount] = useState(0)
   const [fareDrift, setFareDrift] = useState<{ previousFare: number; currentFare: number } | null>(null)
@@ -66,13 +68,21 @@ export function useRideTracking(rideId: string) {
   // Rider-clock time of the newest driver fix we hold, from a live tick or a server snapshot.
   const newestFixAt = useRef<number | null>(null)
   const lastPollAt = useRef(0)
+  const pollGapMs = useRef(POLL_MS)
+  const quietMs = useRef(LIVE_STALE_MS)
+  const rerouteTries = useRef(0)
+  const lastDetailKey = useRef<string | null>(null)
   const routeFetchSeq = useRef(0)
   const lastRouteFetch = useRef<{ mode: RouteMode; stopsKey: string; at: number; tried: number; origin: [number, number] } | null>(null)
 
   const loadRide = useCallback(async () => {
     try {
       const detail = await fetchRide(rideId)
-      setRide(detail)
+      // A degraded-mode poll re-reads the whole ride every few seconds; replacing state with an identical copy would
+      // re-render the screen and re-run the route effect for nothing. The age changes every call, so leave it out.
+      const { driverLocationAgeS: _age, ...stable } = detail
+      const key = JSON.stringify(stable)
+      if (key !== lastDetailKey.current) { lastDetailKey.current = key; setRide(detail) }
       setLoadError(false)
       if (detail.driverCurrentLat != null && detail.driverCurrentLng != null) {
         // The snapshot is applied whenever it is newer than what we hold, not only before the first live tick:
@@ -80,8 +90,13 @@ export function useRideTracking(rideId: string) {
         const now = Date.now()
         if (snapshotIsNewer(detail.driverLocationAgeS, now, newestFixAt.current)) {
           const age = detail.driverLocationAgeS
-          newestFixAt.current = age != null ? now - age * 1000 : now
-          setLastLocationAt(newestFixAt.current)
+          // Unknown age (an API build without the field): show the position but do not call it fresh.
+          if (age != null) {
+            newestFixAt.current = now - age * 1000
+            setLastLocationAt(newestFixAt.current)
+            setStaleAfterMs(staleAfterMsFor(null))
+            quietMs.current = 45_000
+          }
           setDriverPos([detail.driverCurrentLat, detail.driverCurrentLng])
           hasMarkerFix.current = true
         }
@@ -130,6 +145,10 @@ export function useRideTracking(rideId: string) {
     function onDriverLocation(payload: DriverLocationTick) {
       hasMarkerFix.current = true
       newestFixAt.current = Date.now()
+      pollGapMs.current = POLL_MS
+      // Moving: silence for 15 s is a problem. Stopped (or speed unknown): a quiet phone is normal, wait longer.
+      quietMs.current = payload.speed_kmph != null && payload.speed_kmph >= 3 ? LIVE_STALE_MS : 45_000
+      setStaleAfterMs(staleAfterMsFor(payload.speed_kmph))
       setDriverLocated(true)
       setDriverPos([payload.lat, payload.lng])
       setLastLocationAt(newestFixAt.current)
@@ -208,15 +227,18 @@ export function useRideTracking(rideId: string) {
     if (!rideLive) return
     const id = setInterval(() => {
       const now = Date.now()
-      if (!shouldPoll({ active: true, appActive: AppState.currentState === 'active', socketUp: socket.connected, newestFixAt: newestFixAt.current, lastPollAt: lastPollAt.current, now })) return
+      if (!shouldPoll({ active: true, appActive: AppState.currentState === 'active', socketUp: socket.connected, newestFixAt: newestFixAt.current, lastPollAt: lastPollAt.current, now, pollMs: pollGapMs.current, quietMs: quietMs.current })) return
       lastPollAt.current = now
-      void loadRide()
+      const before = newestFixAt.current
+      // An answer with nothing newer (a driver waiting at the pickup) backs the gap off, so a long wait is not one call per 8 s.
+      void loadRide().then(() => { pollGapMs.current = newestFixAt.current !== before ? POLL_MS : Math.min(pollGapMs.current * 2, POLL_MAX_MS) })
     }, 4_000)
     // Coming back to the app: refresh at once instead of waiting for the poll. A socket kept alive through a short
     // background can look connected while its network died; no 'connect' event fires then, so nothing else would refetch.
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return
       lastPollAt.current = Date.now()
+      pollGapMs.current = POLL_MS
       void loadRide()
     })
     return () => { clearInterval(id); sub.remove() }
@@ -239,11 +261,11 @@ export function useRideTracking(rideId: string) {
   const { routePoints, offRouteM } = useMemo(() => {
     if (!followsDriver || !driverPos || !driverLocated || routeRaw.length < 2) return { routePoints: routeRaw, offRouteM: 0 }
     const memo = routeIdx.current
-    if (memo.raw !== routeRaw) { memo.raw = routeRaw; memo.idx = 0 }
+    if (memo.raw !== routeRaw || memo.mode !== routeMode) { memo.raw = routeRaw; memo.mode = routeMode; memo.idx = 0 }
     const t = trimRoute(routeRaw, driverPos, memo.idx)
     memo.idx = t.segIdx
     return { routePoints: t.points, offRouteM: t.offRouteM }
-  }, [followsDriver, driverPos, driverLocated, routeRaw])
+  }, [followsDriver, driverPos, driverLocated, routeRaw, routeMode])
   const offRoute = offRouteM > ON_ROUTE_M
 
   useEffect(() => {
@@ -279,8 +301,12 @@ export function useRideTracking(rideId: string) {
     const stale = prev ? Date.now() - prev.at > ROUTE_REFRESH_MS : true
     const movedFar = prev ? haversineMetres(prev.origin, origin) > ROUTE_REFRESH_MOVED_M : false
     // Left the drawn road (wrong turn, a shortcut): re-route soon, but not more than every 10 s.
-    const rerouteNow = offRoute && prev != null && Date.now() - prev.tried > 10_000
+    // Backs off 10, 20, 40 ... 120 s while the fresh line still reads off-route (a parallel carriageway, a service lane,
+    // a provider line offset from the real road), so it cannot become a routing call every 10 s for the whole trip.
+    if (!offRoute) rerouteTries.current = 0
+    const rerouteNow = offRoute && prev != null && Date.now() - prev.tried > Math.min(10_000 * 2 ** rerouteTries.current, 120_000)
     if (!modeChanged && !stale && !movedFar && !rerouteNow) return
+    if (rerouteNow) rerouteTries.current += 1
 
     const seq = ++routeFetchSeq.current
     lastRouteFetch.current = { mode: routeMode, stopsKey, at: Date.now(), tried: Date.now(), origin }
@@ -350,6 +376,7 @@ export function useRideTracking(rideId: string) {
     socketConnected,
     driverCancelled,
     lastLocationAt,
+    staleAfterMs,
     driverPos,
     driverHeading,
     driverHeadingKnown,
