@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AppState } from 'react-native'
 import { haversineMetres, simplifyPolyline, useRoomJoin } from '@ocar/mobile-shared'
 import { ageEta, driverAtPickup, statusShowsEta } from '@ocar/shared'
 import { socket } from '@/services/socket'
 import { fetchRide, fetchRouteLeg, fetchUnreadChatCount } from './api'
 import type { DriverCancelInfo, RideDetailExtra } from './types'
 import { useFocusEffect } from 'expo-router'
+import { ON_ROUTE_M, shouldPoll, snapshotIsNewer, trimRoute, type LatLng } from './liveTracking'
 
 type DriverLocationTick = { lat: number; lng: number; heading?: number; speed_kmph?: number }
 type StatusUpdatePayload = {
@@ -53,26 +55,40 @@ export function useRideTracking(rideId: string) {
   const [driverLocated, setDriverLocated] = useState(false)
   const [driverHeading, setDriverHeading] = useState(0)
   const [driverHeadingKnown, setDriverHeadingKnown] = useState(false)
-  const [routePoints, setRoutePoints] = useState<[number, number][]>([])
+  const [routeRaw, setRouteRaw] = useState<LatLng[]>([])
+  const routeIdx = useRef({ raw: null as LatLng[] | null, idx: 0 })
   const [eta, setEta] = useState<{ etaMin: number; distanceKm: number } | null>(null)
   const [unreadChatCount, setUnreadChatCount] = useState(0)
   const [fareDrift, setFareDrift] = useState<{ previousFare: number; currentFare: number } | null>(null)
   const [upgradeCategory, setUpgradeCategory] = useState<string | null>(null)
 
   const hasMarkerFix = useRef(false)
+  // Rider-clock time of the newest driver fix we hold, from a live tick or a server snapshot.
+  const newestFixAt = useRef<number | null>(null)
+  const lastPollAt = useRef(0)
   const routeFetchSeq = useRef(0)
-  const lastRouteFetch = useRef<{ mode: RouteMode; stopsKey: string; at: number; origin: [number, number] } | null>(null)
+  const lastRouteFetch = useRef<{ mode: RouteMode; stopsKey: string; at: number; tried: number; origin: [number, number] } | null>(null)
 
   const loadRide = useCallback(async () => {
     try {
       const detail = await fetchRide(rideId)
       setRide(detail)
       setLoadError(false)
-      const fallbackLat = detail.driverCurrentLat ?? detail.originLat
-      const fallbackLng = detail.driverCurrentLng ?? detail.originLng
-      if (detail.driverCurrentLat != null && detail.driverCurrentLng != null) setDriverLocated(true)
-      if (!hasMarkerFix.current && fallbackLat != null && fallbackLng != null) {
-        setDriverPos([fallbackLat, fallbackLng])
+      if (detail.driverCurrentLat != null && detail.driverCurrentLng != null) {
+        // The snapshot is applied whenever it is newer than what we hold, not only before the first live tick:
+        // after a socket gap (or a reload) the live feed is the thing that is missing, and this is the recovery.
+        const now = Date.now()
+        if (snapshotIsNewer(detail.driverLocationAgeS, now, newestFixAt.current)) {
+          const age = detail.driverLocationAgeS
+          newestFixAt.current = age != null ? now - age * 1000 : now
+          setLastLocationAt(newestFixAt.current)
+          setDriverPos([detail.driverCurrentLat, detail.driverCurrentLng])
+          hasMarkerFix.current = true
+        }
+        setDriverLocated(true)
+      } else if (!hasMarkerFix.current) {
+        // No driver fix at all yet: park the marker on the pickup so it is not at 0,0 (not a real fix, see driverLocated).
+        setDriverPos([detail.originLat, detail.originLng])
       }
     } catch {
       setLoadError(true)
@@ -113,9 +129,10 @@ export function useRideTracking(rideId: string) {
 
     function onDriverLocation(payload: DriverLocationTick) {
       hasMarkerFix.current = true
+      newestFixAt.current = Date.now()
       setDriverLocated(true)
       setDriverPos([payload.lat, payload.lng])
-      setLastLocationAt(Date.now())
+      setLastLocationAt(newestFixAt.current)
       if (payload.heading != null) {
         setDriverHeading(payload.heading)
         setDriverHeadingKnown(true)
@@ -182,6 +199,22 @@ export function useRideTracking(rideId: string) {
     }
   }, [loadRide])
 
+  // Fallback when the live feed is not delivering (socket down after a network change/background, or up but silent
+  // because the driver's app is struggling): ask the server for the last known position every few seconds. One
+  // ride fetch, only while degraded, so a healthy trip costs nothing extra. Resumes the moment the app is active.
+  const liveStatus = ride?.status
+  const rideLive = liveStatus === 'accepted' || liveStatus === 'driver_arrived' || liveStatus === 'in_progress' || liveStatus === 'returning'
+  useEffect(() => {
+    if (!rideLive) return
+    const id = setInterval(() => {
+      const now = Date.now()
+      if (!shouldPoll({ active: true, appActive: AppState.currentState === 'active', socketUp: socket.connected, newestFixAt: newestFixAt.current, lastPollAt: lastPollAt.current, now })) return
+      lastPollAt.current = now
+      void loadRide()
+    }, 4_000)
+    return () => clearInterval(id)
+  }, [rideLive, loadRide])
+
   // Route + live ETA -- same leg selection AND waypoint-detour behavior as
   // the web tracking page's effect (previously scoped down to skip waypoint
   // legs here, which meant the drawn line never bent through a stop the
@@ -192,6 +225,19 @@ export function useRideTracking(rideId: string) {
   // Pending-stop identity: a stop leaving this set (marked reached) must
   // retrigger the fetch so the line stops bending toward it, same as web.
   const stopsKey = ride ? ride.stops.filter((s) => s.status === 'pending').map((s) => `${s.lat},${s.lng}`).join('|') : ''
+
+  // The line is the route as fetched, trimmed to what is still ahead of the car on every tick (so it starts at the
+  // car, not where the car was up to a minute ago), and it flags when the car has left the line (re-route).
+  const followsDriver = routeMode === 'driver-pickup' || routeMode === 'returning' || routeMode === 'driver-dest'
+  const { routePoints, offRouteM } = useMemo(() => {
+    if (!followsDriver || !driverPos || !driverLocated || routeRaw.length < 2) return { routePoints: routeRaw, offRouteM: 0 }
+    const memo = routeIdx.current
+    if (memo.raw !== routeRaw) { memo.raw = routeRaw; memo.idx = 0 }
+    const t = trimRoute(routeRaw, driverPos, memo.idx)
+    memo.idx = t.segIdx
+    return { routePoints: t.points, offRouteM: t.offRouteM }
+  }, [followsDriver, driverPos, driverLocated, routeRaw])
+  const offRoute = offRouteM > ON_ROUTE_M
 
   useEffect(() => {
     if (!ride) return
@@ -213,7 +259,7 @@ export function useRideTracking(rideId: string) {
       origin = pickup
       dest = drop
     } else {
-      setRoutePoints([])
+      setRouteRaw([])
       setEta(null)
       return
     }
@@ -225,10 +271,19 @@ export function useRideTracking(rideId: string) {
     // last one (was every 20s: up to 12 calls/min with stops, plus a radio wake-up each).
     const stale = prev ? Date.now() - prev.at > ROUTE_REFRESH_MS : true
     const movedFar = prev ? haversineMetres(prev.origin, origin) > ROUTE_REFRESH_MOVED_M : false
-    if (!modeChanged && !stale && !movedFar) return
+    // Left the drawn road (wrong turn, a shortcut): re-route soon, but not more than every 10 s.
+    const rerouteNow = offRoute && prev != null && Date.now() - prev.tried > 10_000
+    if (!modeChanged && !stale && !movedFar && !rerouteNow) return
 
     const seq = ++routeFetchSeq.current
-    lastRouteFetch.current = { mode: routeMode, stopsKey, at: Date.now(), origin }
+    lastRouteFetch.current = { mode: routeMode, stopsKey, at: Date.now(), tried: Date.now(), origin }
+    // A failed fetch must not blank the map: keep the last good line (and ETA, which keeps counting down) when it is
+    // the same leg, wipe it only if it belongs to a different leg, and retry in ~10 s instead of waiting a full minute.
+    const onRouteFailed = (s: number) => {
+      if (routeFetchSeq.current !== s) return
+      if (modeChanged) { setRouteRaw([]); setEta(null) }
+      if (lastRouteFetch.current) lastRouteFetch.current.at = Date.now() - ROUTE_REFRESH_MS + 10_000
+    }
     const wantsEta = (routeMode === 'driver-pickup' || routeMode === 'driver-dest' || routeMode === 'returning') && statusShowsEta(ride.status)
 
     // Stops sit between pickup and drop -- never bend the pickup leg or the
@@ -243,28 +298,24 @@ export function useRideTracking(rideId: string) {
       Promise.all(pts.slice(0, -1).map((p, i) => fetchRouteLeg(p[0], p[1], pts[i + 1]![0], pts[i + 1]![1], wantsEta)))
         .then((legs) => {
           if (routeFetchSeq.current !== seq) return
-          setRoutePoints(simplifyPolyline(legs.flatMap((l) => l.polyline)))
+          setRouteRaw(simplifyPolyline(legs.flatMap((l) => l.polyline)))
           setEta(wantsEta ? {
             etaMin: Math.round(legs.reduce((s, l) => s + l.etaMin, 0)),
             distanceKm: Math.round(legs.reduce((s, l) => s + l.distanceKm, 0) * 10) / 10,
           } : null)
         })
-        .catch(() => {
-          if (routeFetchSeq.current === seq) { setRoutePoints([]); setEta(null) }
-        })
+        .catch(() => onRouteFailed(seq))
       return
     }
 
     fetchRouteLeg(origin[0], origin[1], dest[0], dest[1], wantsEta)
       .then((leg) => {
         if (routeFetchSeq.current !== seq) return
-        setRoutePoints(simplifyPolyline(leg.polyline))
+        setRouteRaw(simplifyPolyline(leg.polyline))
         setEta(wantsEta ? { etaMin: leg.etaMin, distanceKm: leg.distanceKm } : null)
       })
-      .catch(() => {
-        if (routeFetchSeq.current === seq) { setRoutePoints([]); setEta(null) }
-      })
-  }, [routeMode, driverPos, driverLocated, ride, hasDest, stopsKey])
+      .catch(() => onRouteFailed(seq))
+  }, [routeMode, driverPos, driverLocated, ride, hasDest, stopsKey, offRoute])
 
   const pickup = useMemo<[number, number]>(() => (ride ? [ride.originLat, ride.originLng] : [0, 0]), [ride])
 

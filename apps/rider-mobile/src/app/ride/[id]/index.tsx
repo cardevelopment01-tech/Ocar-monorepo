@@ -51,7 +51,7 @@ import { confirmDialog } from '@/components/ui/confirm'
 // once the driver has arrived, "where do I pick you up" no longer applies.
 const PICKUP_EDITABLE_STATUSES = new Set(['requested', 'accepted'])
 
-const STALE_LOCATION_MS = 3 * 60 * 1000
+const STALE_LOCATION_MS = 60 * 1000
 // Caps the docked sheet so the map always stays the dominant element, even
 // with "Trip details" expanded -- matches Uber's own half-screen sheet
 // ceiling (its Base design system caps a mobile sheet at collapsed/half/full,
