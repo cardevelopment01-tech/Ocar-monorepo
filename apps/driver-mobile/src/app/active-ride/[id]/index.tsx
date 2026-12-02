@@ -25,6 +25,8 @@ import { StopAddedBanner } from '@/features/active-ride/components/StopAddedBann
 import { ActiveRideMap } from '@/features/active-ride/components/ActiveRideMap'
 import { GoogleGuidedMap, GUIDED_CONTROLS_HEIGHT } from '@/features/active-ride/components/GoogleGuidedMap'
 import { SpeedAlertToast } from '@/features/active-ride/components/SpeedAlertToast'
+import { TransientToast } from '@/features/active-ride/components/TransientToast'
+import { useLocationBack } from '@/features/active-ride/useLocationBack'
 import { triggerSos } from '@/features/active-ride/safety-api'
 import { useDriverPositionStore } from '@/services/location/driverPositionStore'
 import { AT_PICKUP_M, haversineMetres } from '@/features/active-ride/geo'
@@ -128,6 +130,8 @@ export default function ActiveRideScreen() {
     if (rideId && (status === 'in_progress' || status === 'returning')) void trail.start(rideId)
   }, [rideId, status])
   const { alertKey, limitKmph } = useSpeedAlert(status === 'in_progress' || status === 'returning')
+  // Location had stopped and is flowing again (e.g. after the "location stopped sharing" push was tapped): say so.
+  const locationBackKey = useLocationBack(status === 'accepted' || status === 'driver_arrived' || status === 'in_progress' || status === 'returning')
   // Within a few metres of the pickup but not yet marked arrived: the rider already sees "your driver is at the
   // pickup", so prompt the tap here too. A boolean selector, so it re-renders only when it flips.
   const nearPickup = useDriverPositionStore((s) => status === 'accepted' && !!ride && s.position != null
@@ -343,6 +347,7 @@ export default function ActiveRideScreen() {
       />
 
       <SpeedAlertToast alertKey={alertKey} limitKmph={limitKmph} />
+      <TransientToast alertKey={locationBackKey} tone="success" icon="check-circle" message="Location is live again" />
 
       {/* Rider added a stop mid-trip -- tap to dismiss. Hidden while guided nav
           owns the whole screen (the guided map re-routes itself to include it). */}

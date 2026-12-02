@@ -30,8 +30,8 @@ export async function alertSilentDrivers(): Promise<void> {
           ownerType: 'driver',
           ownerId: BigInt(d.driver_id),
           type: 'location_paused',
-          title: 'Your location stopped sharing',
-          body: 'Open Ocar Driver so your trip keeps tracking.',
+          title: "Your rider can't see your car",
+          body: 'Tap to open Ocar. Location sharing restarts as soon as it opens.',
           rideId: BigInt(d.ride_id),
         })
       } catch (err) {
