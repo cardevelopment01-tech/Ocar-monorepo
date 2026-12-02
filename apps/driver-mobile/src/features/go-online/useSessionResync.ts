@@ -5,6 +5,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { connectSocket, disconnectSocket } from '@/services/socket'
 import { ensureBackgroundTracking, stopBackgroundTracking } from '@/services/location/backgroundTask'
 import { isAppInForeground } from '@/services/appForeground'
+import { captureError } from '@ocar/mobile-shared'
 import { fetchCurrentSession } from './api'
 import { decideSessionSync } from './sessionReconcile'
 
@@ -39,7 +40,13 @@ export async function resyncSessionFromServer(): Promise<void> {
     const sid = useDriverSessionStore.getState().sessionId ?? undefined
     await ensureBackgroundTracking()
       .then(() => useDriverSessionStore.getState().setTrackingFailed(false, sid))
-      .catch(() => { if (isAppInForeground()) useDriverSessionStore.getState().setTrackingFailed(true, sid) })
+      .catch((err: unknown) => {
+        // Not when the driver already left: Android refuses that start, which is expected. On screen, a failed start is a real problem, and
+        // this path used to swallow it, so Sentry never saw the reason (the start error also goes to the server in the health event).
+        if (!isAppInForeground()) return
+        captureError(err, { where: 'resume_tracking' })
+        useDriverSessionStore.getState().setTrackingFailed(true, sid)
+      })
   }
 }
 

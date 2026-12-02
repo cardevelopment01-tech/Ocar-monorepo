@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const m = vi.hoisted(() => ({
+  capture: vi.fn(),
   foreground: vi.fn(() => true),
   ensure: vi.fn(async () => undefined),
   setTrackingFailed: vi.fn(),
   fetchSession: vi.fn(async () => ({ id: '7' })),
 }))
+vi.mock('@ocar/mobile-shared', () => ({ captureError: m.capture }))
 vi.mock('react-native', () => ({ AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) } }))
 vi.mock('@/services/appForeground', () => ({ isAppInForeground: m.foreground }))
 vi.mock('@/services/location/backgroundTask', () => ({ ensureBackgroundTracking: m.ensure, stopBackgroundTracking: vi.fn(async () => undefined) }))
@@ -43,15 +45,17 @@ describe('resyncSessionFromServer tracking start', () => {
     expect(m.setTrackingFailed).not.toHaveBeenCalled()
   })
 
-  it('flags a failed start when the app is on screen', async () => {
+  it('flags a failed start when the app is on screen, and reports why to Sentry', async () => {
     m.ensure.mockRejectedValue(new Error('SecurityException'))
     await resyncSessionFromServer()
     expect(m.setTrackingFailed).toHaveBeenCalledWith(true, '7')
+    expect(m.capture).toHaveBeenCalledWith(expect.objectContaining({ message: 'SecurityException' }), { where: 'resume_tracking' })
   })
 
   it('does not flag a start that failed after the driver left the app', async () => {
     m.ensure.mockImplementation(async () => { m.foreground.mockReturnValue(false); throw new Error('refused') })
     await resyncSessionFromServer()
     expect(m.setTrackingFailed).not.toHaveBeenCalled()
+    expect(m.capture).not.toHaveBeenCalled() // Android's refusal after the driver left is expected, not a problem to report
   })
 })
