@@ -52,7 +52,7 @@ describe('device health labels', () => {
     expect(exitReasonLabel('low_memory')).toBe('Low memory')
     expect(exitReasonLabel('weird_reason')).toBe('weird reason')
     expect(exitStateLabel(125)).toBe('while tracking')
-    expect(exitStateLabel(100)).toBe('while tracking')
+    expect(exitStateLabel(100)).toBe('while on screen')
     expect(exitStateLabel(400)).toBe('in the background, not tracking')
     expect(exitStateLabel(300)).toBe('in the background')
     expect(exitStateLabel(-1)).toBe('')

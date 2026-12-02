@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg'
 import { pool } from '@/db/client'
 import type { DeviceHealthRow, ExitRecord } from './device-health'
 
@@ -9,8 +10,8 @@ type Raw = Omit<DeviceHealthRow, 'snapshot_at' | 'last_issue_at' | 'pinger_stopp
 }
 const isoOrNull = (d: Date | null): string | null => (d ? d.toISOString() : null)
 
-export async function getDeviceHealth(driverId: bigint): Promise<(DeviceHealthRow & { updated_at: string }) | null> {
-  const res = await pool.query<Raw & { updated_at: Date }>(`SELECT ${COLUMNS}, updated_at FROM driver_device_health WHERE driver_id = $1`, [driverId])
+export async function getDeviceHealth(driverId: bigint, db: Pick<PoolClient, 'query'> = pool): Promise<(DeviceHealthRow & { updated_at: string }) | null> {
+  const res = await db.query<Raw & { updated_at: Date }>(`SELECT ${COLUMNS}, updated_at FROM driver_device_health WHERE driver_id = $1`, [driverId])
   const r = res.rows[0]
   if (!r) return null
   return {
@@ -20,9 +21,8 @@ export async function getDeviceHealth(driverId: bigint): Promise<(DeviceHealthRo
   }
 }
 
-/** Insert or replace the driver's one row. The caller has already decided something changed (see mergeDeviceHealth). */
-export async function upsertDeviceHealth(driverId: bigint, r: DeviceHealthRow): Promise<void> {
-  await pool.query(
+async function upsertDeviceHealth(db: Pick<PoolClient, 'query'>, driverId: bigint, r: DeviceHealthRow): Promise<void> {
+  await db.query(
     `INSERT INTO driver_device_health (driver_id, app_version, brand, model, sdk, total_mem_mb, battery_ignored, standby_bucket, bg_restricted,
        avail_mem_mb, snapshot_at, last_issue, last_issue_at, last_start_error, pinger_stop_reason, pinger_stopped_at, recent_exits)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb)
@@ -35,4 +35,28 @@ export async function upsertDeviceHealth(driverId: bigint, r: DeviceHealthRow): 
     [driverId, r.app_version, r.brand, r.model, r.sdk, r.total_mem_mb, r.battery_ignored, r.standby_bucket, r.bg_restricted, r.avail_mem_mb,
       r.snapshot_at, r.last_issue, r.last_issue_at, r.last_start_error, r.pinger_stop_reason, r.pinger_stopped_at, JSON.stringify(r.recent_exits)],
   )
+}
+
+/**
+ * Read the driver's row, let `merge` decide the new one, and write it, all under a per-driver lock for the length of one short transaction.
+ * Two reports from one phone that arrive together would otherwise both read the same old row and the second write would drop what the first
+ * added (an exit, a warning). `merge` returns null when nothing changed, and then nothing is written.
+ */
+export async function saveDeviceHealth(
+  driverId: bigint,
+  merge: (prev: (DeviceHealthRow & { updated_at: string }) | null) => DeviceHealthRow | null,
+): Promise<void> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`driver_device_health:${driverId}`])
+    const next = merge(await getDeviceHealth(driverId, c))
+    if (next) await upsertDeviceHealth(c, driverId, next)
+    await c.query('COMMIT')
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => undefined)
+    throw err
+  } finally {
+    c.release()
+  }
 }

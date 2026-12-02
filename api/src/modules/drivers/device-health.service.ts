@@ -1,14 +1,15 @@
 import { client as redis } from '@/db/redis'
-import { driverDeviceHealthWritesKey } from '@/constants/redis-keys'
+import { driverDeviceHealthReportsKey } from '@/constants/redis-keys'
 import { logger } from '@/lib/logger'
 import { mergeDeviceHealth, type DiagnosticsReport } from './device-health'
-import * as repo from './device-health.repository'
+import { saveDeviceHealth } from './device-health.repository'
 
 const log = logger.child({ module: 'device-health' })
 
-// The endpoint had no write behind it until this table, so a looping or buggy client must not be able to turn every request into a database
-// write. A real phone reports a few times a day (start, resume, an issue); 60 database writes per driver per hour is far above that.
-export const MAX_WRITES_PER_DRIVER_PER_HOUR = 60
+// The endpoint had no write behind it until this table, so a looping or buggy client must not turn every request into database work. A real
+// phone reports a few times a day (start, resume, an issue); 60 reports per driver per hour is far above that. The count is of reports
+// processed, not of rows written, which keeps the cap simple and strict.
+export const MAX_REPORTS_PER_DRIVER_PER_HOUR = 60
 const WINDOW_SECONDS = 3600
 
 /**
@@ -17,12 +18,14 @@ const WINDOW_SECONDS = 3600
  */
 export async function recordDeviceHealth(driverId: bigint, report: DiagnosticsReport): Promise<void> {
   try {
-    const key = driverDeviceHealthWritesKey(driverId.toString())
-    const n = await redis.incr(key)
-    if (n === 1) await redis.expire(key, WINDOW_SECONDS)
-    if (n > MAX_WRITES_PER_DRIVER_PER_HOUR) return
-    const next = mergeDeviceHealth(await repo.getDeviceHealth(driverId), report, Date.now())
-    if (next) await repo.upsertDeviceHealth(driverId, next)
+    const key = driverDeviceHealthReportsKey(driverId.toString())
+    // INCR and TTL in one transaction, then set the expiry whenever there is none: a first report, or a key whose EXPIRE was lost, can never
+    // leave a driver blocked for good.
+    const replies = await redis.multi().incr(key).ttl(key).exec()
+    const count = Number(replies?.[0]?.[1])
+    if (Number(replies?.[1]?.[1]) < 0) await redis.expire(key, WINDOW_SECONDS)
+    if (!Number.isFinite(count) || count > MAX_REPORTS_PER_DRIVER_PER_HOUR) return
+    await saveDeviceHealth(driverId, (prev) => mergeDeviceHealth(prev, report, Date.now()))
   } catch (err) {
     log.warn({ err, driverId: driverId.toString() }, 'driver device health not stored')
   }

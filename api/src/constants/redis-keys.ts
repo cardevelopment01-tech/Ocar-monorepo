@@ -112,5 +112,5 @@ export const adminPrincipalKey = (id: string | bigint): string => `auth:admin:${
 export const rideEventPushKey = (rideId: string, event: string, ownerId: string): string =>
   `ride:${rideId}:event-push:${event}:${ownerId}`
 
-/** How many driver health reports were written to the database for one driver this hour (limit in device-health.service.ts). Cleanup only; expires. */
-export const driverDeviceHealthWritesKey = (driverId: string): string => `driver:devhealth:writes:${driverId}`
+/** How many driver health reports were processed for one driver this hour (limit in device-health.service.ts). Cleanup only; expires. */
+export const driverDeviceHealthReportsKey = (driverId: string): string => `driver:devhealth:reports:${driverId}`

@@ -54,7 +54,7 @@ export function DeviceHealthCard({ health, nowMs }: { health: DeviceHealth | nul
           {health.recent_exits.length === 0 ? (
             <p className="text-xs text-text-muted py-1">None reported</p>
           ) : health.recent_exits.map((e) => (
-            <div key={e.at} className="flex items-start justify-between gap-4 py-1 text-xs">
+            <div key={`${e.at}:${e.reason}`} className="flex items-start justify-between gap-4 py-1 text-xs">
               <span className="text-text-secondary shrink-0">{fmtIst(new Date(e.at).toISOString())}</span>
               <span className="text-text-primary text-right">
                 {exitReasonLabel(e.reason)}{exitStateLabel(e.importance) ? `, ${exitStateLabel(e.importance)}` : ''}

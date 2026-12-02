@@ -89,6 +89,7 @@ export const exitReasonLabel = (reason: string): string => REASON[reason] ?? rea
 /** Android's importance when the app was ended: 100 on screen, 125 running its location service, 400 cached in the background. */
 export function exitStateLabel(importance: number): string {
   if (importance < 0) return ''
+  if (importance <= 100) return 'while on screen'
   if (importance <= 125) return 'while tracking'
   if (importance >= 400) return 'in the background, not tracking'
   return 'in the background'

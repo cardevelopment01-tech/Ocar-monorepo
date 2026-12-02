@@ -45,7 +45,12 @@ const EMPTY: DeviceHealthRow = {
 const inWindow = (at: number, now: number, maxAgeMs: number): boolean => Number.isFinite(at) && at <= now + FUTURE_SLACK_MS && at >= now - maxAgeMs
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length > 0 ? v.slice(0, max) : null)
 const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
-const int = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null)
+/** A whole number inside the range the column (or the display) can hold, else null: one absurd value must not make the whole write fail. */
+const int = (v: unknown, min = -2_147_483_648, max = 2_147_483_647): number | null => {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null
+  const n = Math.trunc(v)
+  return n >= min && n <= max ? n : null
+}
 const iso = (ms: number): string => new Date(ms).toISOString()
 const isNewer = (atMs: number, storedIso: string | null): boolean => storedIso === null || atMs >= Date.parse(storedIso)
 
@@ -76,9 +81,9 @@ export function mergeDeviceHealth(prev: DeviceHealthRow | null, report: Diagnost
   const snap = latestEvent(events, 'start_snapshot', now)
   if (snap && isNewer(snap.at, base.snapshot_at)) {
     next.battery_ignored = bool(snap.data['batteryOptimizationsIgnored'])
-    next.standby_bucket = int(snap.data['standbyBucket'])
+    next.standby_bucket = int(snap.data['standbyBucket'], -1, 1000) // SMALLINT column
     next.bg_restricted = bool(snap.data['backgroundRestricted'])
-    next.avail_mem_mb = int(snap.data['availMemMb'])
+    next.avail_mem_mb = int(snap.data['availMemMb'], 0, 10_000_000)
     next.snapshot_at = iso(snap.at)
   }
 
@@ -95,13 +100,16 @@ export function mergeDeviceHealth(prev: DeviceHealthRow | null, report: Diagnost
     next.pinger_stopped_at = iso(stop.at)
   }
 
-  // Exits: merged by time (the same exit is never listed twice), newest first, at most MAX_RECENT_EXITS.
-  const byAt = new Map<number, ExitRecord>(base.recent_exits.map((e) => [e.at, e]))
+  // Exits: merged by time and reason (the same exit is never listed twice, two different ones in the same millisecond both stay), newest first,
+  // at most MAX_RECENT_EXITS.
+  const exitKey = (e: ExitRecord): string => `${e.at}:${e.reason}`
+  const merged = new Map<string, ExitRecord>(base.recent_exits.map((e) => [exitKey(e), e]))
   for (const e of report.exits ?? []) {
     if (!inWindow(e.at, now, EXIT_MAX_AGE_MS)) continue
-    byAt.set(e.at, { at: e.at, reason: str(e.reason, 30) ?? 'unknown', importance: int(e.importance) ?? -1 })
+    const rec: ExitRecord = { at: e.at, reason: str(e.reason, 30) ?? 'unknown', importance: int(e.importance, -1, 1000) ?? -1 }
+    merged.set(exitKey(rec), rec)
   }
-  next.recent_exits = [...byAt.values()].sort((a, b) => b.at - a.at).slice(0, MAX_RECENT_EXITS)
+  next.recent_exits = [...merged.values()].sort((a, b) => b.at - a.at).slice(0, MAX_RECENT_EXITS)
 
   return prev !== null && sameRow(prev, next) ? null : next
 }

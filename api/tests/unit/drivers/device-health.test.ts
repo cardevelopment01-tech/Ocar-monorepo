@@ -83,6 +83,18 @@ describe('mergeDeviceHealth', () => {
     expect(more.recent_exits).toHaveLength(MAX_RECENT_EXITS)
   })
 
+  it('keeps two different exits that share a millisecond', () => {
+    const row = mergeDeviceHealth(base(), report({ exits: [{ at: NOW - MIN, reason: 'crash', importance: 125 }, { at: NOW - MIN, reason: 'other', importance: 125 }] }), NOW)!
+    expect(row.recent_exits.map((e) => e.reason).sort()).toEqual(['crash', 'other'])
+  })
+
+  it('stores null for a number outside its column instead of failing the whole report', () => {
+    const events = [snapshot(NOW - MIN, { standbyBucket: 100_000, availMemMb: 3e9 }), { at: NOW - MIN, type: 'pinger_stopped', data: { reason: 'FGS_DEAD' } }]
+    const row = mergeDeviceHealth(base(), report({ events, exits: [{ at: NOW - 2 * MIN, reason: 'other', importance: 99_999 }] }), NOW)!
+    expect(row).toMatchObject({ standby_bucket: null, avail_mem_mb: null, pinger_stop_reason: 'FGS_DEAD' })
+    expect(row.recent_exits[0]).toEqual({ at: NOW - 2 * MIN, reason: 'other', importance: -1 })
+  })
+
   it('drops exits older than 90 days, and fills a missing reason and importance', () => {
     const row = mergeDeviceHealth(base(), report({ exits: [{ at: NOW - 91 * DAY, reason: 'other' }, { at: NOW - MIN, reason: '' }] }), NOW)!
     expect(row.recent_exits).toEqual([{ at: NOW - MIN, reason: 'unknown', importance: -1 }])
