@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import MapView, { Polyline } from 'react-native-maps'
 import * as Location from 'expo-location'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { OCAR_MAP_PROPS, colors, distanceToPolylineMetres, fonts, haversineMetres, radii, routeLengthM, simplifyPolyline, spacing, trimRoute, typography, Text } from '@ocar/mobile-shared'
+import { OCAR_MAP_PROPS, colors, distanceToPolylineMetres, fonts, haversineMetres, radii, ROUTE_ON_ROUTE_M, routeLengthM, simplifyPolyline, spacing, trimRoute, typography, Text } from '@ocar/mobile-shared'
 import CarMarker from '@/features/map/components/CarMarker'
 import { useVehicleKind } from '@/features/map/useVehicleKind'
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
@@ -119,11 +119,11 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
 
     const seq = ++routeFetchSeq.current
     lastRouteFetch.current = { leg, stopsKey, at: Date.now(), ok: false }
-    if (legChanged) setLegMeta(null) // the previous leg's ETA must not show against the new one
+    if (!prev || prev.leg !== leg) setLegMeta(null) // the previous leg's ETA must not show against the new one (a stop change keeps it until the new route lands)
 
     const waypoints = stops
     const pts: [number, number][] = [live.position, ...waypoints, legTarget]
-    Promise.all(pts.slice(0, -1).map((p, i) => fetchRouteLeg(p[0], p[1], pts[i + 1]![0], pts[i + 1]![1], true)))
+    Promise.all(pts.slice(0, -1).map((p, i) => fetchRouteLeg(p[0], p[1], pts[i + 1]![0], pts[i + 1]![1], false)))
       .then((legs) => {
         if (routeFetchSeq.current !== seq) return
         const points = simplifyPolyline(legs.flatMap((l) => l.polyline))
@@ -132,6 +132,8 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
         if (lastRouteFetch.current && points.length >= 2) {
           lastRouteFetch.current.ok = true
           setLegMeta({ etaMin: legs.reduce((sum, l) => sum + l.etaMin, 0), totalM: routeLengthM(points) })
+        } else {
+          setLegMeta(null) // unusable route: the straight-line fallback must not be paired with an old ETA
         }
       })
       .catch(() => {
@@ -147,13 +149,14 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
   // re-sends the whole polyline to the native map whenever the prop identity changes.
   // Draw only what is still ahead of the car: the line starts at the car and shrinks as it drives (the full line used
   // to stay on the map, including the road already behind). The remaining distance below is measured on this same line.
-  const ahead = useMemo(() => {
-    if (!live || routePoints.length < 2) return routePoints
+  const { ahead, offRoute } = useMemo(() => {
+    if (!live || routePoints.length < 2) return { ahead: routePoints, offRoute: false }
     const memo = trimMemo.current
     if (memo.raw !== routePoints) { memo.raw = routePoints; memo.idx = 0 }
-    const t = trimRoute(routePoints, live.position, memo.idx)
+    // Start a few segments back so a jittery fix or a U-turn can recover instead of staying trimmed ahead of the car.
+    const t = trimRoute(routePoints, live.position, Math.max(0, memo.idx - 3))
     memo.idx = t.segIdx
-    return t.points
+    return { ahead: t.points, offRoute: t.offRouteM > ROUTE_ON_ROUTE_M }
   }, [live, routePoints])
   const routeCoords = useMemo(
     () => ahead.map(([latitude, longitude]) => ({ latitude, longitude })),
@@ -165,11 +168,12 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
   const remaining = useMemo(() => {
     if (!live || !legTarget) return null
     if (legMeta) {
-      const m = routeLengthM(ahead)
+      // Far from the drawn road the trimmed line starts at the next vertex, so measure from the car to keep the figure honest.
+      const m = routeLengthM(offRoute && live ? [live.position, ...ahead] : ahead)
       return { m, approx: false, etaMin: scaledEtaMin(legMeta.etaMin, m, legMeta.totalM) }
     }
     return { m: haversineMetres(live.position, legTarget), approx: true, etaMin: null }
-  }, [live, legTarget, legMeta, ahead])
+  }, [live, legTarget, legMeta, ahead, offRoute])
 
   if (permissionDenied) {
     return (

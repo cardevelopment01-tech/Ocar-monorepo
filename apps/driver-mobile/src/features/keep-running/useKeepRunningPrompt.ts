@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
-import { router } from 'expo-router'
+import { router, usePathname } from 'expo-router'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Constants from 'expo-constants'
 import * as Device from 'expo-device'
@@ -20,8 +20,15 @@ const KEY = 'ocar_keep_running_prompt'
 export function useKeepRunningPrompt(): void {
   const isOnline = useDriverSessionStore((s) => s.isOnline)
   const wasOnline = useRef(isOnline)
+  // Only ever opened from Home: anywhere else the driver may be on a ride offer, a ride, a form or the guide itself, and a screen pushed over
+  // that costs them a request. Not marked as shown elsewhere, so it comes up the next time they are on Home.
+  const onHome = useRef(false)
+  onHome.current = usePathname() === '/home'
+  const checking = useRef(false)
 
   async function check(trigger: 'online' | 'foreground'): Promise<void> {
+    if (checking.current) return // going online and the app returning to the front can land together
+    checking.current = true
     try {
       const exempt = overlay.health()?.batteryOptimizationsIgnored ?? null
       const cur = { now: Date.now(), appVersion: Constants.expoConfig?.version ?? '', androidBuild: Device.osBuildId ?? '', exempt }
@@ -34,11 +41,13 @@ export function useKeepRunningPrompt(): void {
         return
       }
       // Never over a trip in progress (an app restart mid-ride resumes online too). Not marked as shown, so it comes up at the next chance.
-      if (useDriverSessionStore.getState().activeRide) return
+      if (useDriverSessionStore.getState().activeRide || !onHome.current) return
       await AsyncStorage.setItem(KEY, JSON.stringify({ at: cur.now, appVersion: cur.appVersion, androidBuild: cur.androidBuild, exempt }))
       router.push(lost ? '/keep-running?reason=battery' : '/keep-running')
     } catch {
       // skipped: the guide is still in Profile
+    } finally {
+      checking.current = false
     }
   }
 
