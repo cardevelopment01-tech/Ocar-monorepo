@@ -999,6 +999,6 @@ Staging is `stg`. Bring-up, changes (instance, database) and teardown are in `do
 - **Production deploys** are released by hand and run in the `prd` GitHub Environment, which has required reviewers and a deployment-branch policy.
   `stg` has no protection rules and deploys on every push to `develop`.
 - **`main` has no ruleset, and pull requests have been merged without an approving review**, so a review is not enforced.
-- **The repository is public.** Nothing secret may be committed: secrets live in SSM and in GitHub Actions secrets. CI runs a Trivy scan for dependency
-  vulnerabilities (critical), and for misconfiguration and secrets (critical and high), on every push and pull request.
+- **Secrets are never committed:** they live in SSM and in GitHub Actions secrets. CI runs a Trivy scan for dependency vulnerabilities (critical), and for
+  misconfiguration and secrets (critical and high), on every push and pull request.
 - **Admin 2FA is not enforced** (see "Admin accounts").
