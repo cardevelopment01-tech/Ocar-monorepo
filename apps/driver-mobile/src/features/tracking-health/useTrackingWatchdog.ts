@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { AppState } from 'react-native'
 import { captureError } from '@ocar/mobile-shared'
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
-import { getLastStartError, getLastTaskFixAt, startBackgroundTracking } from '@/services/location/backgroundTask'
+import { getLastStartError, getLastTaskFixAt, getLastWatchFixAt, startBackgroundTracking } from '@/services/location/backgroundTask'
 import { startForegroundFallback } from '@/services/location/foregroundFallback'
 import { createTrackingWatchdog } from '@/services/location/trackingWatchdog'
 import { isAppInForeground } from '@/services/appForeground'
@@ -20,7 +20,7 @@ export function useTrackingWatchdog(): void {
   useEffect(() => {
     if (!isOnline) return
     const onlineSince = Date.now()
-    let foregroundSince = Date.now()
+    let foregroundSince = Date.now() // a background start is corrected by the 'active' event below; the watchdog never acts in the background anyway
     const appState = AppState.addEventListener('change', (state) => { if (state === 'active') foregroundSince = Date.now() })
 
     const dog = createTrackingWatchdog({
@@ -30,6 +30,7 @@ export function useTrackingWatchdog(): void {
       onRide: () => !!useDriverSessionStore.getState().activeRide,
       sinceMs: () => Math.max(onlineSince, foregroundSince),
       lastTaskFixAt: getLastTaskFixAt,
+      lastWatchFixAt: getLastWatchFixAt,
       rearm: async () => {
         try {
           await startBackgroundTracking()

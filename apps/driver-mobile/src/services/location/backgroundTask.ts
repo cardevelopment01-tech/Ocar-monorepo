@@ -4,7 +4,7 @@ import { emitLocationTick, emitHeartbeat } from './locationSync'
 import { useDriverPositionStore } from './driverPositionStore'
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
 import { isAccurateEnough, shouldSendLivePosition, trackingProfileForRideState } from './locationPolicy'
-import { acceptFix, taskLooksHealthy, type FixSource } from './trackingWatchPolicy'
+import { acceptFix, taskJustDelivered, type FixSource } from './trackingWatchPolicy'
 import { trail, type TrailFix } from './trailBuffer'
 import { nativeIsCovering, pingerTrackingStarted, pingerTrackingStopped } from '@/services/pinger/pingerBridge'
 
@@ -17,6 +17,9 @@ let lastLiveSentAt = 0
 // car is stopped", and a fix from the foreground fallback is dropped while it is recent, so a ride never records two GPS clients at once.
 let lastTaskFixAt: number | null = null
 export const getLastTaskFixAt = (): number | null => lastTaskFixAt
+// When the foreground fallback last had a fix accepted (null = never). With its distance filter in a ride, a fix also proves the phone moved.
+let lastWatchFixAt: number | null = null
+export const getLastWatchFixAt = (): number | null => lastWatchFixAt
 
 /**
  * One path for every fix, whichever source it came from: the background task (always) or the foreground fallback (only while the task is silent,
@@ -27,6 +30,7 @@ export async function ingestFixes(locations: Location.LocationObject[], source: 
   const now = Date.now()
   if (source === 'task') lastTaskFixAt = now // even a rough fix proves the task is delivering
   else if (!acceptFix(source, now, lastTaskFixAt)) return
+  else lastWatchFixAt = now
   // The fix arrived, so the driver is here: say so before deciding whether it is good enough to send as a position.
   void emitHeartbeat().catch(() => {})
   try {
@@ -163,12 +167,12 @@ export async function startBackgroundTracking(): Promise<void> {
 // For an online driver after a process restart. Starts the task rather than trusting hasStartedLocationUpdatesAsync: that reads the task
 // registration, which survives a killed process, while the foreground service behind it does not. Trusting it left a driver "Online" with no
 // location service after the app was swiped away and reopened (the screen said Online, nothing was tracking, and the next swipe killed the app).
-// Not while fixes are evidently arriving: expo-location answers a second start of a running task by STOPPING and RESTARTING its location request
+// Not when a fix arrived a moment ago: expo-location answers a second start of a running task by STOPPING and RESTARTING its location request
 // (LocationTaskConsumer.setOptions), not by updating it in place, and this runs on every foreground and ride change (five times in 70 s on one
-// test phone), so each call risked the very gap it was meant to close. The watchdog (trackingWatchdog.ts) re-arms a task that goes quiet.
+// test phone), so a burst of calls risked the very gap it was meant to close. "A moment" is short on purpose (trackingWatchPolicy.FRESH_FIX_MS):
+// the service can die while this JS context lives on, and a real resume must then re-register it. The watchdog re-arms a task that stays quiet.
 export async function ensureBackgroundTracking(): Promise<void> {
-  const onRide = !!useDriverSessionStore.getState().activeRide
-  if (currentProfileKey !== null && taskLooksHealthy(Date.now(), lastTaskFixAt, onRide)) {
+  if (currentProfileKey !== null && taskJustDelivered(Date.now(), lastTaskFixAt)) {
     ensureRideIntervalSubscription()
     return
   }
@@ -181,6 +185,7 @@ export async function stopBackgroundTracking(): Promise<void> {
   unsubscribeActiveRide = null
   currentProfileKey = null
   lastTaskFixAt = null
+  lastWatchFixAt = null
   const isTracking = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME)
   if (isTracking) await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME)
 }

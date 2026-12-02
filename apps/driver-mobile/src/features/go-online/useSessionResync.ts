@@ -9,6 +9,17 @@ import { captureError } from '@ocar/mobile-shared'
 import { fetchCurrentSession } from './api'
 import { decideSessionSync } from './sessionReconcile'
 
+// One Sentry event per 10 minutes at most: this path runs on every foreground, and a phone that cannot start the service would otherwise
+// send one per foreground and bury everything else. The start error also reaches the server in the health event.
+const RESUME_REPORT_GAP_MS = 10 * 60_000
+let lastResumeReportAt = 0
+function reportResumeFailure(err: unknown): void {
+  const now = Date.now()
+  if (now - lastResumeReportAt < RESUME_REPORT_GAP_MS) return
+  lastResumeReportAt = now
+  captureError(err, { where: 'resume_tracking' })
+}
+
 /**
  * Makes the local Online/Offline state match the server's. Safe to call any time; used when the app returns to the
  * foreground and when the screen first checks the session.
@@ -44,7 +55,7 @@ export async function resyncSessionFromServer(): Promise<void> {
         // Not when the driver already left: Android refuses that start, which is expected. On screen, a failed start is a real problem, and
         // this path used to swallow it, so Sentry never saw the reason (the start error also goes to the server in the health event).
         if (!isAppInForeground()) return
-        captureError(err, { where: 'resume_tracking' })
+        reportResumeFailure(err)
         useDriverSessionStore.getState().setTrackingFailed(true, sid)
       })
   }

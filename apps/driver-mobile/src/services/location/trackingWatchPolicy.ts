@@ -10,6 +10,10 @@ export const SILENT_AFTER_IDLE_MS = 75_000
 /** A ride asks for a fix every 3 s but only after 5 m of movement, so a car stopped at a light is quiet; 30 s is longer than a normal stop. */
 export const SILENT_AFTER_RIDE_MS = 30_000
 
+/** In a ride a stopped car is silent too (fixes need 5 m of movement), so a ride's silence alone is not proof the task is dead: it is re-armed only
+ *  once the foreground watcher, which uses the same 5 m filter, has seen the phone move while the task stayed quiet, or after this long. */
+export const RIDE_REARM_WITHOUT_MOVEMENT_MS = 180_000
+
 /** A re-arm restarts the location request, so it is spaced and capped: a phone that cannot deliver must not be restarted in a loop. */
 export const REARM_MIN_GAP_MS = 60_000
 export const MAX_REARMS_PER_SESSION = 3
@@ -36,6 +40,8 @@ export interface WatchdogInput {
   foreground: boolean
   onRide: boolean
   silentMs: number
+  /** The foreground watcher has delivered a fix since it started: the phone is moving even though the task is quiet. */
+  movement: boolean
   rearms: number
   msSinceLastRearm: number | null
 }
@@ -52,7 +58,8 @@ export function decideWatchdog(i: WatchdogInput): WatchdogAction {
   if (!i.online || !i.foreground) return { fallback: false, rearm: false }
   const silent = i.silentMs >= silentAfterMs(i.onRide)
   const spaced = i.msSinceLastRearm === null || i.msSinceLastRearm >= REARM_MIN_GAP_MS
-  return { fallback: silent, rearm: silent && i.rearms < MAX_REARMS_PER_SESSION && spaced }
+  const provenDead = !i.onRide || i.movement || i.silentMs >= RIDE_REARM_WITHOUT_MOVEMENT_MS
+  return { fallback: silent, rearm: silent && provenDead && i.rearms < MAX_REARMS_PER_SESSION && spaced }
 }
 
 /** A task fix always counts. A watcher fix counts only when the task has been silent for TASK_TAKEOVER_MS. */
@@ -60,7 +67,12 @@ export function acceptFix(source: FixSource, now: number, lastTaskFixAt: number 
   return source === 'task' || lastTaskFixAt === null || now - lastTaskFixAt >= TASK_TAKEOVER_MS
 }
 
-/** Whether the task is evidently delivering (so a re-registration, which stops and restarts the location request, can be skipped). */
-export function taskLooksHealthy(now: number, lastTaskFixAt: number | null, onRide: boolean): boolean {
-  return lastTaskFixAt !== null && now - lastTaskFixAt < silentAfterMs(onRide)
+/** A fix this fresh means the service is alive right now, so a start, which stops and restarts the location request, can be skipped. Deliberately
+ *  short: the service can die while this JS context lives on, and a resume must then re-register it rather than trust an old fix. */
+export const FRESH_FIX_MS = 15_000
+export function taskJustDelivered(now: number, lastTaskFixAt: number | null): boolean {
+  return lastTaskFixAt !== null && now - lastTaskFixAt < FRESH_FIX_MS
 }
+
+/** The foreground watcher found nothing for this long while idle (no distance filter): the phone's location is off, or it cannot deliver at all. */
+export const FALLBACK_SILENT_AFTER_MS = 45_000

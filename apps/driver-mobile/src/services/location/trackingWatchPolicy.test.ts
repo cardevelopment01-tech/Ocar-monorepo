@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  acceptFix, decideWatchdog, MAX_REARMS_PER_SESSION, REARM_MIN_GAP_MS, SILENT_AFTER_IDLE_MS, SILENT_AFTER_RIDE_MS, TASK_TAKEOVER_MS,
-  taskLooksHealthy, taskSilentMs, type WatchdogInput,
+  acceptFix, decideWatchdog, FRESH_FIX_MS, MAX_REARMS_PER_SESSION, REARM_MIN_GAP_MS, RIDE_REARM_WITHOUT_MOVEMENT_MS, SILENT_AFTER_IDLE_MS, SILENT_AFTER_RIDE_MS,
+  TASK_TAKEOVER_MS, taskJustDelivered, taskSilentMs, type WatchdogInput,
 } from './trackingWatchPolicy'
 
 // Value: protects=the app only treats its background location task as dead after a window that a stopped car or a normal idle gap cannot
@@ -10,7 +10,7 @@ import {
 // watcher fix is accepted while the task delivers; why_new=on 2 Dec the task delivered nothing for 30 minutes and the app did nothing;
 // seam=none (pure functions); no_claim=that the real task or watcher behave (device test).
 
-const base = (over: Partial<WatchdogInput> = {}): WatchdogInput => ({ online: true, foreground: true, onRide: false, silentMs: 0, rearms: 0, msSinceLastRearm: null, ...over })
+const base = (over: Partial<WatchdogInput> = {}): WatchdogInput => ({ online: true, foreground: true, onRide: false, silentMs: 0, movement: false, rearms: 0, msSinceLastRearm: null, ...over })
 
 describe('thresholds', () => {
   it('are longer than the fix intervals they guard', () => {
@@ -32,10 +32,18 @@ describe('decideWatchdog', () => {
     expect(decideWatchdog(base({ silentMs: SILENT_AFTER_IDLE_MS - 1 }))).toEqual({ fallback: false, rearm: false })
   })
 
-  it('falls back and re-arms once the window passes, with a shorter window in a ride', () => {
+  it('falls back and re-arms once the idle window passes', () => {
     expect(decideWatchdog(base({ silentMs: SILENT_AFTER_IDLE_MS }))).toEqual({ fallback: true, rearm: true })
-    expect(decideWatchdog(base({ onRide: true, silentMs: SILENT_AFTER_RIDE_MS }))).toEqual({ fallback: true, rearm: true })
-    expect(decideWatchdog(base({ onRide: true, silentMs: SILENT_AFTER_RIDE_MS - 1 }))).toEqual({ fallback: false, rearm: false })
+  })
+
+  it('in a ride falls back after the shorter window but re-arms only on proof the phone moves, or after a long silence', () => {
+    const ride = base({ onRide: true })
+    expect(decideWatchdog({ ...ride, silentMs: SILENT_AFTER_RIDE_MS - 1 })).toEqual({ fallback: false, rearm: false })
+    // a car stopped at a light is silent too: no restart yet
+    expect(decideWatchdog({ ...ride, silentMs: SILENT_AFTER_RIDE_MS })).toEqual({ fallback: true, rearm: false })
+    expect(decideWatchdog({ ...ride, silentMs: SILENT_AFTER_RIDE_MS, movement: true })).toEqual({ fallback: true, rearm: true })
+    expect(decideWatchdog({ ...ride, silentMs: RIDE_REARM_WITHOUT_MOVEMENT_MS - 1 })).toEqual({ fallback: true, rearm: false })
+    expect(decideWatchdog({ ...ride, silentMs: RIDE_REARM_WITHOUT_MOVEMENT_MS })).toEqual({ fallback: true, rearm: true })
   })
 
   it('never acts offline or from the background', () => {
@@ -62,11 +70,11 @@ describe('acceptFix', () => {
   })
 })
 
-describe('taskLooksHealthy', () => {
-  it('is true only with a fix inside the window', () => {
-    expect(taskLooksHealthy(100_000, 100_000 - SILENT_AFTER_IDLE_MS + 1, false)).toBe(true)
-    expect(taskLooksHealthy(100_000, 100_000 - SILENT_AFTER_IDLE_MS, false)).toBe(false)
-    expect(taskLooksHealthy(100_000, null, false)).toBe(false)
-    expect(taskLooksHealthy(100_000, 100_000 - SILENT_AFTER_RIDE_MS, true)).toBe(false) // the ride window is shorter
+describe('taskJustDelivered', () => {
+  it('is true only for a fix a moment ago, far shorter than the silence windows (the service can die while the app lives on)', () => {
+    expect(FRESH_FIX_MS).toBeLessThan(SILENT_AFTER_RIDE_MS)
+    expect(taskJustDelivered(100_000, 100_000 - FRESH_FIX_MS + 1)).toBe(true)
+    expect(taskJustDelivered(100_000, 100_000 - FRESH_FIX_MS)).toBe(false)
+    expect(taskJustDelivered(100_000, null)).toBe(false)
   })
 })

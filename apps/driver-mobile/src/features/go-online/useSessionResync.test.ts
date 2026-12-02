@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const m = vi.hoisted(() => ({
   capture: vi.fn(),
@@ -25,7 +25,12 @@ import { resyncSessionFromServer } from './useSessionResync'
 // foreground checks before the start or in the failure handler are removed; why_new=Android 14 made the refused start an immediate error;
 // seam=none (the foreground check and the start are mocked); no_claim=that Android's refusal is what caused the field `not_running` events.
 describe('resyncSessionFromServer tracking start', () => {
+  let clock = Date.parse('2026-12-02T10:00:00Z')
+  afterEach(() => { vi.useRealTimers() })
   beforeEach(() => {
+    vi.useFakeTimers()
+    clock += 60 * 60_000 // each test starts an hour later: the report is limited to one per 10 minutes
+    vi.setSystemTime(clock)
     vi.clearAllMocks()
     m.foreground.mockReturnValue(true)
     m.ensure.mockResolvedValue(undefined)
@@ -57,5 +62,16 @@ describe('resyncSessionFromServer tracking start', () => {
     await resyncSessionFromServer()
     expect(m.setTrackingFailed).not.toHaveBeenCalled()
     expect(m.capture).not.toHaveBeenCalled() // Android's refusal after the driver left is expected, not a problem to report
+  })
+
+  it('sends at most one Sentry event per 10 minutes, however often the resume fails', async () => {
+    m.ensure.mockRejectedValue(new Error('refused'))
+    await resyncSessionFromServer()
+    await resyncSessionFromServer()
+    expect(m.capture).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(clock + 10 * 60_000)
+    await resyncSessionFromServer()
+    expect(m.capture).toHaveBeenCalledTimes(2)
+    expect(m.setTrackingFailed).toHaveBeenCalledTimes(3) // the driver is still warned every time
   })
 })

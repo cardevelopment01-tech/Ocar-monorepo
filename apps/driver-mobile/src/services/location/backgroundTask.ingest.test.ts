@@ -18,10 +18,10 @@ vi.mock('./trailBuffer', () => ({ trail: { add: vi.fn(async () => undefined), ha
 vi.mock('@/services/pinger/pingerBridge', () => ({ nativeIsCovering: () => false, pingerTrackingStarted: vi.fn(), pingerTrackingStopped: vi.fn() }))
 vi.mock('@/services/location/persistedSession', () => ({ persistSessionId: vi.fn(), clearPersistedSessionId: vi.fn() }))
 
-import { ensureBackgroundTracking, getLastTaskFixAt, ingestFixes, startBackgroundTracking, stopBackgroundTracking } from './backgroundTask'
+import { ensureBackgroundTracking, getLastTaskFixAt, getLastWatchFixAt, ingestFixes, startBackgroundTracking, stopBackgroundTracking } from './backgroundTask'
 import { useDriverPositionStore } from './driverPositionStore'
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
-import { SILENT_AFTER_IDLE_MS, TASK_TAKEOVER_MS } from './trackingWatchPolicy'
+import { FRESH_FIX_MS, TASK_TAKEOVER_MS } from './trackingWatchPolicy'
 
 // Value: protects=every fix goes through one path whichever source it came from; a foreground-fallback fix is dropped while the task delivers
 // (two GPS clients on one ride would interleave and inflate billed distance); only the task's fixes count as "the OS is delivering" (so the
@@ -58,6 +58,7 @@ describe('ingestFixes', () => {
     expect(useDriverPositionStore.getState().position?.lat).toBe(20.2)
     expect(useDriverPositionStore.getState().lastFixSeenAt).toBeNull() // the health check still sees a dead task
     expect(getLastTaskFixAt()).toBeNull()
+    expect(getLastWatchFixAt()).toBe(T0)
   })
 
   it('drops a watcher fix while the task delivered within the takeover window, and takes it after', async () => {
@@ -65,6 +66,7 @@ describe('ingestFixes', () => {
     vi.setSystemTime(T0 + TASK_TAKEOVER_MS - 1)
     await ingestFixes([fix(20.5)], 'watch')
     expect(useDriverPositionStore.getState().position?.lat).toBe(20.1)
+    expect(getLastWatchFixAt()).toBeNull() // a dropped fix proves nothing about the watcher
     vi.setSystemTime(T0 + TASK_TAKEOVER_MS)
     await ingestFixes([fix(20.6)], 'watch')
     expect(useDriverPositionStore.getState().position?.lat).toBe(20.6)
@@ -98,20 +100,20 @@ describe('ensureBackgroundTracking', () => {
     expect(loc.start).toHaveBeenCalledTimes(1)
   })
 
-  it('does not restart a task that delivered a fix inside its window', async () => {
+  it('does not restart a task that delivered a fix a moment ago', async () => {
     await startBackgroundTracking()
     await ingestFixes([fix(20.1)], 'task')
     loc.start.mockClear()
-    vi.setSystemTime(T0 + SILENT_AFTER_IDLE_MS - 1)
+    vi.setSystemTime(T0 + FRESH_FIX_MS - 1)
     await ensureBackgroundTracking()
     expect(loc.start).not.toHaveBeenCalled()
   })
 
-  it('restarts a task that has gone quiet', async () => {
+  it('re-registers on a resume once the last fix is no longer fresh (the service may have died while the app lived on)', async () => {
     await startBackgroundTracking()
     await ingestFixes([fix(20.1)], 'task')
     loc.start.mockClear()
-    vi.setSystemTime(T0 + SILENT_AFTER_IDLE_MS)
+    vi.setSystemTime(T0 + FRESH_FIX_MS)
     await ensureBackgroundTracking()
     expect(loc.start).toHaveBeenCalledTimes(1)
   })
@@ -121,5 +123,6 @@ describe('ensureBackgroundTracking', () => {
     await ingestFixes([fix(20.1)], 'task')
     await stopBackgroundTracking()
     expect(getLastTaskFixAt()).toBeNull()
+    expect(getLastWatchFixAt()).toBeNull()
   })
 })
