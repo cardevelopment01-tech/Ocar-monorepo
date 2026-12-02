@@ -1,7 +1,7 @@
 # RCA: driver and rider app issues, 25 Nov to 2 Dec 2026
 
 One entry per issue: what people saw, why it happened, how we know, what fixed it, where it stands, and how to check it again.
-Written 2026-12-02 from what was verified on that date. "Not verified" says what has not been seen on a real phone or in production.
+Written 2026-12-02 from what was verified on that date. Dates are IST unless marked UTC. "Not verified" says what has not been seen on a real phone or in production.
 Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of each entry).
 
 | # | Issue | Fixed in | Live in production |
@@ -10,7 +10,7 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 | 2 | Rider is not asked for notification permission at the start | rider 1.4.2 (8) | When 1.4.2 reaches riders |
 | 3 | Update prompt never shows; its Play link was wrong | API deploy `d50c87e2` (link); admin settings (prompt) | Link: yes. Prompt: off until the settings are set |
 | 4 | A new vehicle category blocked driver onboarding, and was missing for riders | API deploy of 2 Dec | Yes |
-| 5 | Drivers paused for "Waiting for GPS" while the app was asleep | Native pinger (driver 1.5.1) plus server | Server: deployed, pinger OFF. Not yet on for any driver |
+| 5 | Drivers paused for "Waiting for GPS" and going offline between rides | Native pinger (driver 1.5.1) plus server, and a longer idle-pause setting | Server: deployed. Pinger switched on 2 Dec for phones on 1.5.1; first pings confirmed |
 
 ---
 
@@ -18,9 +18,9 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 
 **What drivers saw.** The ride request ring keeps playing, sometimes continuously, when no request is on screen.
 
-**Root cause.** The in-app ring is a looping sound. expo-audio (the audio library) pauses a playing sound by itself when the app goes to the background or loses audio focus (a phone call, a navigation voice), and plays it again when the app comes back. Our own stop (`player.pause()`) goes straight to the native player and does **not** cancel that automatic resume (`AudioModule.kt`: the `isPaused` flag is cleared only by coming to the foreground or regaining focus). So: a request rings, the driver switches to Maps or takes a call, the request ends while they are away (another driver took it, the rider cancelled, it timed out), and when they return the ring starts again, looping, with nothing on screen to dismiss.
+**Root cause.** The in-app ring is a looping sound. expo-audio (the audio library) pauses a playing sound by itself when the app goes to the background or loses audio focus for a moment (for example a phone call), and plays it again when the app comes back. Our own stop (`player.pause()`) goes straight to the native player and does **not** cancel that automatic resume (`AudioModule.kt`: the `isPaused` flag is cleared only by coming to the foreground or regaining focus). So: a request rings, the driver switches to another app or the screen locks, the request ends while they are away (for example the rider cancels), and when they return the ring starts again, looping, with nothing on screen to dismiss.
 
-**How we know.** Reproduced on an Android emulator, reading the audio state from `dumpsys audio`: ring playing, press Home (paused by the library), rider cancels, reopen the app. Before the fix the player was `started` on return and still `started` 25 seconds later. After the fix it stayed `paused`. Production logs for 25 Nov to 2 Dec also showed 7 of 35 loud background pushes arriving after the driver had already opened or declined the request.
+**How we know.** Reproduced on an Android emulator, reading the audio state from `dumpsys audio`: ring playing, press Home (paused by the library), rider cancels, reopen the app. Before the fix the player was `started` on return and still `started` 25 seconds later. After the fix it stayed `paused`. Production logs for 25 Nov to 2 Dec (read from `app_logs`) show the overlap on the push side too: of 35 loud background pushes, 1 arrived after the app had already acknowledged the request, 6 were followed within 22 seconds by the driver opening the request in the app, and 1 by a decline within 22 seconds.
 
 **Second, smaller cause.** The silent "ride request ended" push that stops a ringing notification was sent only for accepted, cancelled and assigned rides, never when the driver declined. A driver who declined could still be rung for the full 22 seconds by the loud push.
 
@@ -30,7 +30,7 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 
 **Not changed.** A request that times out sends no silent push: the 22 s ring outlasts the 20 s window by about 2 s.
 
-**Not verified.** On a real phone or from a release build (only the emulator, debug build). A driver on an older app version still has the bug until they update.
+**Not verified.** On a real phone or from a release build (only the emulator, debug build); the audio-focus case (a phone call) was not reproduced, only the background case. A driver on an older app version still has the bug until they update.
 
 **How to check again.** Emulator or phone: get a request ringing, press Home, cancel the ride from the rider side, reopen the driver app. The ring must stay silent. Audio state: `adb shell dumpsys audio`, look for the app's player in `state:started`.
 
@@ -55,7 +55,7 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 **What people saw.** No "update available" prompt ever appeared. Where the app opens the store page, the link led nowhere.
 
 **Root causes.**
-1. The prompt is driven by two settings per app, `app_update_<app>_android_recommended` (soft sheet) and `_min` (hard block). Both default to `0.0.0` and production still had `0.0.0`, so the server answered `action: none` for every version.
+1. The prompt is driven by two settings per app, `app_update_<app>_android_recommended` (soft sheet) and `_min` (hard block). Both default to `0.0.0`, and on 2 Dec production answered `0.0.0` for both, so the server returned `action: none` for every version.
 2. The server's store links used `com.ocar.driver` and `com.ocar.rider`, the ids from before the apps were renamed. The real ids are `com.ocarindia.driver` and `com.ocarindia.rider`. Play's in-app update does not use this link, so Play installs were unaffected; the link is the fallback for an app without that module or when Play's update is unavailable.
 
 **Fix.** The links are corrected (#438, live since deploy `d50c87e2`; confirmed against `https://api.ocarindia.com/api/v1/app/version-policy`). The prompt itself is a setting, see the runbook section "Update prompt".
@@ -81,15 +81,19 @@ Operational steps are in `docs/OPS_RUNBOOK.md` (sections named at the end of eac
 
 ## 5. Drivers paused for "Waiting for GPS" while the app was asleep
 
-**What drivers saw.** The server paused them for silence even though the app was open or recently used.
+**What drivers saw.** Drivers were paused by the server for silence (shown as "Waiting for GPS") and stopped receiving rides, including between rides.
 
-**Cause (summary).** Android phones put the app's work to sleep, so location pings stop reaching the server; after the idle-pause window the server pauses the driver. The design and the reasoning are in `docs/superpowers/specs/2026-11-30-native-driver-tracking-design.md`.
+**Cause (summary).** When location pings stop reaching the server, the server pauses the driver after the idle-pause window (90 seconds by default). The pings stop when the phone puts the app's work to sleep. The design and the reasoning are in `docs/superpowers/specs/2026-11-30-native-driver-tracking-design.md`.
 
 **Response.** A native (Kotlin) keep-alive inside the app's location service sends a ping about every 30 seconds, plus a setting for how long a silent driver can still be matched. Designed to be rolled out by cohort and switched off instantly.
 
-**Status.** Server side deployed on 2 Dec (migration 167 applied). The pinger is **off for everyone**. Driver 1.5.1 contains it. Nothing is proven in production yet.
+**Status.** Server side deployed on 2 Dec (migration 167 applied). Driver 1.5.1 contains the pinger. It was switched on in the admin panel on 2 Dec; the owner reported setting `native_pinger_enabled` on, `native_pinger_percent` 100, `native_pinger_min_version` 1.5.1, `native_pinger_brands_off` `xiaomi,vivo` and `driver_idle_pause_seconds` 300 (not independently read back). Only phones on 1.5.1 can use it: 2 of 142 active drivers on 1 and 2 Dec.
 
-**Next.** Enable for one driver id first, check the logs and a 30-minute lock test, then raise the share. See the runbook section "Native pinger (driver app keep-alive)".
+**First production evidence** (`app_logs`, from 06:30 UTC on 2 Dec): 10 ping tokens issued to 2 drivers, 15 pings accepted with `writer: native`, every ping request answered 200, no failures. A phone gets its token when it goes online or re-syncs its session, so drivers who were already online when the settings changed start later.
+
+**Not verified.** Other phone brands, a 30-minute screen-off test, and the case where the app is swiped from recents. The longer idle-pause helps every driver whatever app version they run; its effect on ride accept times has not been measured.
+
+**Next.** Check the failure rate and the number of drivers on the pinger each day (runbook: "Unhealthy pinger loop"). Stop by switching `native_pinger_enabled` off if more than 5% of pings fail once many drivers are on it. See the runbook section "Native pinger (driver app keep-alive)".
 
 ---
 

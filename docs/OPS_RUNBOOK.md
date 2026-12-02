@@ -1,196 +1,114 @@
-# Ops Runbook — Production Infra
+# Ops Runbook
 
-Practical "how do I do X" reference for operating the prod fleet. For the
-architecture rationale (why ASG/ALB, why no NAT gateway, why local state
-originally, etc.) see `docs/TERRAFORM_INFRA_BRIEF.md`. For standing up
-staging, see `docs/superpowers/specs/2026-08-14-staging-runbook.md`.
+How to operate the system. Production is the `prd` environment and staging is `stg`; both are built from `infra/terraform`. Read
+`docs/INFRA_ENVIRONMENTS.md` first: it has the commands for each environment and the guard that stops a command pointed at the wrong one.
+Architecture and rationale: `docs/TERRAFORM_INFRA_BRIEF.md`. Staging: `docs/STG_ENVIRONMENT.md`.
 
-There is more than one environment (`prod`, the new `prd`, old `staging`). Which
-commands to run for which one, and the safety guard around them, is in
-`docs/INFRA_ENVIRONMENTS.md` — read that first. Commands below are for `prod`.
-
-Prereqs for anything here: `aws` CLI configured with prod credentials (or
-rely on the GitHub Actions OIDC role — see "Who can do what" below),
-Terraform 1.15.8, repo checked out, working directory `infra/terraform`.
+Prerequisites: the `aws` CLI with credentials for region `ap-south-1` (or the GitHub Actions OIDC role, see "Who can do what"), Terraform 1.9.0
+or newer, the repository checked out, and `infra/terraform` as the working directory for infra commands.
 
 ## Deploy new API code
 
-Fully automatic, **blue/green** (changed 2026-08-30, see
-`docs/superpowers/specs/2026-08-28-blue-green-deployment-design.md` and
-`docs/superpowers/plans/2026-08-30-blue-green-deployment-implementation.md`
-for the full design/implementation history) — merge to `main` triggers
-`.github/workflows/ci.yml`, which on success triggers
-`.github/workflows/deploy.yml`: builds the image, pushes to GHCR, runs
-migrations against the shared RDS instance, then cuts over to the idle
-color instead of doing an in-place rolling refresh:
+A merge to `main` does **not** deploy production. Production is released on purpose with `.github/workflows/deploy.yml`:
 
-1. Reads `/ocar/prod/active-color` (SSM) to find which color is currently
-   live, computes the other one as idle.
-2. Writes the new image tag to the idle color's own SSM parameter
-   (`/ocar/prod/{blue,green}/image-tag`) — the live color's parameter is
-   untouched.
-3. Scales the idle color's ASG up, health-checks it, then smoke-tests it
-   directly through the ALB via a preview header
-   (`X-Deploy-Preview: blue`/`green`) — no live traffic reaches it until
-   this passes.
-4. Flips the ALB listener's default target group to the idle color — the
-   one atomic moment traffic actually moves.
-5. Bakes for 10 minutes watching `HTTPCode_Target_5XX_Count` on the new
-   active color. Instant listener-flip rollback if it trips.
-6. Scales the old color down to 0 once the bake is clean.
+- **prd:** GitHub Actions > Deploy > Run workflow, branch `main`, environment `prd`. The workflow refuses any other branch, and refuses unless CI has
+  passed on that exact commit (`CI has not passed on <sha>`: wait for CI to finish and run it again; nothing was built or deployed). The deploy job runs in
+  the `prd` GitHub Environment, which has required reviewers and a deployment-branch policy (Settings > Environments > prd). It always deploys the commit it is run on.
+- **stg:** a push to `develop` deploys automatically; Run workflow with environment `stg` does it by hand.
+- A run builds and deploys only if the diff since the last successful deploy touches `api/`, `infra/alloy/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+  `package.json` or `deploy.yml`. Otherwise the "Detect relevant changes" step skips the build.
 
-Both colors' ASGs exist in Terraform at all times with `min_size` /
-`desired_capacity` runtime-controlled by the pipeline, not Terraform (see
-`asg.tf`'s `lifecycle.ignore_changes`). **Blue kept its exact
-pre-blue/green resource names** (`ocar-prod-asg`, `ocar-prod-api-tg`, no
-color suffix) — renaming a live ASG/target group forces AWS to
-destroy-and-recreate it, so blue never got the new `-blue` suffix; green
-uses the clean `ocar-prod-asg-green` / `ocar-prod-api-tg-green` naming.
-This asymmetry is permanent and intentional, not a bug — see
-`asg.tf`/`alb.tf`'s comments on it.
+The deploy is **blue/green**. Two Auto Scaling groups (`blue` and `green`) exist at all times: one serves traffic, the other sits at zero instances.
+A run does this, in order:
 
-Find which color is live right now:
+1. Reads the live color from SSM `/ocar/prd/active-color`; the other color is the idle one.
+2. Runs migrations against the shared database, using the new image on an instance of the live color. Traffic is unchanged.
+3. Writes the new image tag to the idle color's own parameter, `/ocar/prd/<color>/image-tag`.
+4. Scales the idle color up, waits for its targets to pass health checks, and checks the telemetry agent (Alloy) is healthy on it.
+5. Smoke-tests the idle color through the load balancer with the header `X-Deploy-Preview: <color>`. No live traffic reaches it yet. If this fails the idle
+   color is rolled back and nothing user-facing has changed.
+6. Flips the load balancer's HTTPS listener (port 443) to the idle color. This is the one moment traffic moves.
+7. Watches `HTTPCode_Target_5XX_Count` for 600 seconds, polling every 60 seconds. If the check fails the listener is flipped straight back.
+8. After a clean watch, drains the old color's WebSockets gradually, then scales the old color down to zero.
+
+Resource names (`prd` and `stg` use these; see `asg.tf` and `alb.tf`): Auto Scaling groups `ocar-prd-asg-blue` and `ocar-prd-asg-green`, target groups
+`ocar-prd-api-tg-blue` and `ocar-prd-api-tg-green`, load balancer `ocar-prd-alb`.
+
+Find which color is live:
 ```bash
-aws ssm get-parameter --name /ocar/prod/active-color --query 'Parameter.Value' --output text
+aws ssm get-parameter --name /ocar/prd/active-color --query 'Parameter.Value' --output text
 ```
 
-**No manual step needed for a normal deploy.** Only touch this if the
-pipeline itself is broken.
+**A normal deploy needs no manual step.** Use the rest of this section only if the pipeline itself is broken.
 
-**Manual rollback** (if the automatic bake-window rollback didn't fire, or
-you need to go back further than the immediately-preceding deploy). This
-mirrors exactly what `deploy.yml`'s own "Flip the listener" /
-"Resume scaling" steps do — copy-pasteable as-is:
+**Manual rollback** (the automatic rollback did not fire, or you need to go back further than the previous deploy). This repeats what the workflow's own
+"Flip the listener" and "Resume scaling" steps do:
 ```bash
-ACTIVE=$(aws ssm get-parameter --name /ocar/prod/active-color --query 'Parameter.Value' --output text)
+ACTIVE=$(aws ssm get-parameter --name /ocar/prd/active-color --query 'Parameter.Value' --output text)
 if [ "$ACTIVE" = "blue" ]; then IDLE="green"; else IDLE="blue"; fi
-if [ "$IDLE" = "blue" ]; then IDLE_ASG="ocar-prod-asg"; IDLE_TG="ocar-prod-api-tg"; else IDLE_ASG="ocar-prod-asg-green"; IDLE_TG="ocar-prod-api-tg-green"; fi
+IDLE_ASG="ocar-prd-asg-$IDLE"; IDLE_TG="ocar-prd-api-tg-$IDLE"; OLD_ASG="ocar-prd-asg-$ACTIVE"
 echo "Rolling back: $ACTIVE (currently live) -> $IDLE"
 
-# Bring the target color back up if it had already been scaled to 0 (harmless no-op if it's still at 1)
+# Bring the target color back up if it had been scaled to 0 (harmless if it is still at 1)
 aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$IDLE_ASG" --min-size 1 --desired-capacity 1
 
-# Wait until it's healthy before flipping -- poll this until targets show "healthy"
+# Wait until it is healthy before flipping: repeat this until the targets show "healthy"
 IDLE_TG_ARN=$(aws elbv2 describe-target-groups --names "$IDLE_TG" --query 'TargetGroups[0].TargetGroupArn' --output text)
 aws elbv2 describe-target-health --target-group-arn "$IDLE_TG_ARN"
 
 # Flip the listener
 LISTENER_ARN=$(aws elbv2 describe-listeners --load-balancer-arn \
-  "$(aws elbv2 describe-load-balancers --names ocar-prod-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text)" \
+  "$(aws elbv2 describe-load-balancers --names ocar-prd-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text)" \
   --query "Listeners[?Port==\`443\`].ListenerArn | [0]" --output text)
 aws elbv2 modify-listener --listener-arn "$LISTENER_ARN" --default-actions "Type=forward,TargetGroupArn=$IDLE_TG_ARN"
-aws ssm put-parameter --name /ocar/prod/active-color --type String --value "$IDLE" --overwrite
+aws ssm put-parameter --name /ocar/prd/active-color --type String --value "$IDLE" --overwrite
 
-# Restore the minimum on the color that's now live, drop it on the one going idle
+# Restore the minimum on the color that is now live, drop it on the one going idle
 aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$IDLE_ASG" --min-size 1
 aws autoscaling resume-processes --auto-scaling-group-name "$IDLE_ASG" --scaling-processes AlarmNotification
-OLD_ASG=$([ "$ACTIVE" = "blue" ] && echo "ocar-prod-asg" || echo "ocar-prod-asg-green")
 aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$OLD_ASG" --min-size 0
 aws autoscaling suspend-processes --auto-scaling-group-name "$OLD_ASG" --scaling-processes AlarmNotification
 ```
-Migrations are forward-only — rolling back the color does **not** undo a
-migration. If a bad migration is the actual problem, fix it forward with a
-new migration file, don't try to revert.
+Migrations are forward-only: rolling back the color does **not** undo a migration. If a bad migration is the actual problem, fix it forward with a new
+migration file.
 
 ## Diagnose a failed blue/green deploy
 
-Real failure modes hit during the initial rollout (2026-08-30), kept here
-because they're exactly what you'll see again if they recur:
+Failure modes seen in practice, and what to check.
 
-- **`AccessDenied` on `elasticloadbalancing:Describe*` calls in the deploy
-  workflow logs.** ELBv2 `Describe*` actions (`DescribeTargetHealth`,
-  `DescribeTargetGroups`, `DescribeListeners`, `DescribeLoadBalancers`) do
-  **not** support resource-level IAM scoping — they need `Resource: "*"`.
-  If someone re-scopes them to a specific ARN in `github-oidc.tf`'s
-  `github_actions_deploy` policy (looks tempting, "least privilege"), every
-  poll fails and the deploy times out after burning its full retry budget.
-  Check `aws_iam_role_policy.github_actions_deploy` in
-  `infra/terraform/github-oidc.tf` first if you see this.
-- **The live color quietly drops to 0 instances during a quiet
-  traffic period, with no deploy running.** The minimum
-  (`min_size=1` on whichever color is active) is runtime-managed by
-  `deploy.yml`, not Terraform — if `asg.tf`'s `lifecycle.ignore_changes`
-  ever loses `min_size` (e.g. someone "simplifies" it), the next
-  unrelated `terraform apply` silently resets it to 0, and the
-  pre-existing request-count-tracking policy is then free to scale the
-  live color down with nothing stopping it. Check
-  `aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names
-  ocar-prod-asg ocar-prod-asg-green --query 'AutoScalingGroups[].{Name:AutoScalingGroupName,Min:MinSize,Desired:DesiredCapacity}'`
-  — whichever is currently active per `/ocar/prod/active-color` should
-  always show `Min: 1`.
-- **Terraform wants to destroy/recreate `ocar-prod-asg` (or the target
-  group / launch template / scaling policy) on an unrelated `plan`.**
-  Their `name`/`name_prefix` is immutable — if that diff ever appears,
-  something changed blue's naming away from its legacy unsuffixed form.
-  Do not apply; fix the naming back to match live state first (see the
-  comments in `asg.tf`/`alb.tf`/`launch-template.tf` explaining why blue is
-  asymmetric).
-- **An unrelated `terraform apply` (e.g. an AMI bump) wants to flip a
-  color's `suspended_processes` back to empty.** Same root cause as the
-  `min_size` gap above — `AlarmNotification` is suspended on whichever
-  color is currently idle (deliberately, indefinitely, not just mid-cutover)
-  by `deploy.yml`'s runtime calls, not by Terraform. If `asg.tf`'s
-  `lifecycle.ignore_changes` ever loses `suspended_processes`, the next
-  apply silently re-enables scaling on the idle color. Not usually harmful
-  on its own (the idle color has 0 instances anyway), but it means the
-  ASG's scaling behavior no longer matches what the deploy workflow assumes.
-- **Grafana dashboards/alerts show empty or stale data despite the fleet
-  being healthy (e.g. "Live Instances" shows 0).** Check
-  `docker logs ocar_alloy --tail 100` on a live instance (via
-  `aws ssm send-command`, no SSH) for repeated `429 Too Many Requests` /
-  `err-mimir-max-active-series` or `err-mimir-tenant-max-ingestion-rate`
-  errors. Hit for real during the 2026-08-30 blue/green rollout:
-  `node_exporter` shipped ~500-700 unfiltered series/host, and four
-  instance refreshes in ~2 hours (each replacing every host identity)
-  pushed Grafana Cloud's 15,000 active-series tenant cap over the edge —
-  every remote_write got rejected, so nothing showed up anywhere, even
-  though `/health` and the ALB were completely fine the whole time. Now
-  filtered (`config.alloy`'s `prometheus.relabel "node"` keeps ~15 families;
-  `docker-compose.prod.yml`'s `--collector.netdev.device-exclude` drops
-  Docker's ephemeral veth/docker/br/cni interfaces at the source) — if this
-  recurs, it's either another unusually rapid burst of instance churn (should
-  self-resolve in 15-30 min as stale series age out) or a new metrics source
-  that also needs the same two-layer filtering treatment (the API's own
-  `http_request_duration_seconds` is still unfiltered: 396 of the API's 667
-  series on one host in the 2026-10-17 tests, and it grows with every route used).
-  **It recurred on 2026-10-17** (soak tests parts 2 and 3: every scaled-out deploy
-  blanked all dashboards for 25+ minutes). Measured on one host: `postgres_exporter`
-  alone exposed ~3,400 series (`pg_stat_user_tables_*` + `pg_statio_user_tables_*` ~2,800),
-  ~80% of the ~4,300 a host shipped, and every instance repeats it against the same
-  database, so 3 hosts is ~13,000 and a deploy's 6 hosts is far over 15,000. Since then
-  `config.alloy` archives EVERY scrape (api, node, postgres, cadvisor, alloy) to S3, unfiltered,
-  in parallel with Grafana, one folder per exporter:
-  `s3://<logs-archive-bucket>/metrics/<api|node|postgres|cadvisor|alloy>/year=/month=/day=/hour=/`
-  (OTLP JSON, one document per object, gzip, 5 min batches, 90 day expiry,
-  `s3-logs-archive.tf`), so a Grafana blackout loses nothing. Postgres metrics go to S3
-  ONLY (no `pg_*` series in Grafana; the dashboard has no DB-internals row; slow queries
-  are also in RDS Performance Insights). The exporter has no retry in Alloy v1.18.1: a
-  failed upload drops that batch (same as the log archive). Query the archive with SQL
-  over the nested OTLP JSON (`unnest(resourceMetrics)` > `scopeMetrics` > `metrics` >
-  `gauge|sum.dataPoints`, labels in `attributes`, time in `timeUnixNano`).
-  Series budget in Grafana (api, node, cadvisor, alloy only): per server = ~283 fixed series + ~5.6 x C, where C is
-  the number of route x method x status combinations the API has served since it started, plus ~105 series that do
-  not come from the servers (mostly the synthetic-monitoring probe `ocar-api-health`, 79). The latency histogram is
-  trimmed in `config.alloy`'s `prometheus.relabel "api"` (buckets only for 2xx responses and only 0.1, 0.25, 0.5, 1,
-  2.5 s and +Inf; `_count`/`_sum` stay for every status; S3 keeps the full histogram): measured 4.3 series per
-  combination against 14 untrimmed (5.6 is the conservative figure). Measured in Grafana on 2026-10-18: 444 active
-  series in total (3% of the 15,000 cap): 339 on the one server (API 223, node 77, containers 25, Alloy 14) at C = 13.
-  Hosts alive at once: 4 steady, 8 during a deploy at full size, up to 12 with retired hosts (they stay active ~20
-  min). The cap is reached at about C = 170 with 12 hosts, 280 with 8, 610 with 4 (untrimmed: 68, 112, 245). Read the
-  real numbers any time: `grafanacloud_instance_active_series` in the `grafanacloud-usage` datasource, and
-  `count by (host) ({__name__=~".+"})`; count C from the S3 archive after real traffic. Percentiles from
-  these buckets describe successful (2xx) requests only. Applying a change
-  to `config.alloy` needs a `terraform apply` (the SSM copy, 8 KB cap, ~7.2 KB now) and
-  a deploy: running hosts keep their old config until replaced.
+- **The run fails at "Detect relevant changes" with `CI has not passed on <sha>`.** CI on that commit is still running or failed. Nothing was built or deployed.
+  Wait for CI to finish, then run Deploy again.
+- **`AccessDenied` on `elasticloadbalancing:Describe*` in the deploy log.** The ELB `Describe*` actions (`DescribeTargetHealth`, `DescribeTargetGroups`,
+  `DescribeListeners`, `DescribeLoadBalancers`) do not support resource-level permissions; they need `Resource: "*"`. If someone narrowed them to one ARN in
+  `aws_iam_role_policy.github_actions_deploy` (`infra/terraform/github-oidc.tf`), every poll fails and the deploy times out. Restore `"*"`.
+- **The live color drops to 0 instances with no deploy running.** The live color's minimum (`min_size = 1`) is set at run time by `deploy.yml`, not by
+  Terraform: `asg.tf` lists `min_size`, `desired_capacity` and `suspended_processes` under `lifecycle.ignore_changes`. If one of them is removed from that
+  list, the next unrelated `terraform apply` resets it and the scaling policy can scale the live color to zero. Check:
+  `aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names ocar-prd-asg-blue ocar-prd-asg-green --query 'AutoScalingGroups[].{Name:AutoScalingGroupName,Min:MinSize,Desired:DesiredCapacity}'`.
+  The color named by `/ocar/prd/active-color` must show `Min: 1`.
+- **A `terraform plan` wants to destroy and recreate an Auto Scaling group, target group, launch template or scaling policy.** Their names are immutable, so
+  the naming changed. Do not apply. `local.legacy_names` in `iam.tf` selects the naming; it must be false for `prd` and `stg`.
+- **An `apply` (for example an AMI bump) wants to clear a color's `suspended_processes`.** `deploy.yml` keeps `AlarmNotification` suspended on the idle
+  color at run time. Same cause as the `min_size` case: `suspended_processes` was removed from `ignore_changes`.
+- **Grafana dashboards are empty or stale ("Live Instances" shows 0) while `/health` and the load balancer are fine.** On a live instance, through
+  `aws ssm send-command` (no SSH), run `docker logs ocar_alloy --tail 100` and look for repeated `429 Too Many Requests`, `err-mimir-max-active-series`
+  or `err-mimir-tenant-max-ingestion-rate`. The cause is Grafana Cloud's cap of 15,000 active series: every new server brings its own series, and servers
+  that were just replaced stay active for about 20 minutes, so a burst of deploys or scale-outs can push the total over the cap and every write is rejected.
+  What is in place: `config.alloy` filters `node_exporter` (`prometheus.relabel "node"`) and trims the API latency histogram (`prometheus.relabel "api"`),
+  Postgres metrics go to S3 only, and every scrape is also written unfiltered to S3 under
+  `metrics/<api|node|postgres|cadvisor|alloy>/year=/month=/day=/hour=/` (OTLP JSON, gzip, 90-day expiry, `s3-logs-archive.tf`), so a Grafana blackout loses
+  nothing. Measure usage with `grafanacloud_instance_active_series` (datasource `grafanacloud-usage`) and `count by (host) ({__name__=~".+"})`. Measured on
+  2026-10-18: 444 active series in total, 3% of the cap. A server costs about 283 fixed series plus about 5.6 per route, method and status combination it has
+  served. Changing `config.alloy` needs a `terraform apply` (its SSM copy has an 8 KB cap) and then a deploy; running servers keep the old config until replaced.
 
 ## Scale capacity (more/fewer instances)
 
-Within the existing 2–4 range, nothing to do for whichever color is
+Within the existing 1–4 range, nothing to do for whichever color is
 currently active — its target-tracking policy
 (`aws_autoscaling_policy.request_count_tracking` in `asg.tf`, one per
 color) already adds/removes instances on `ALBRequestCountPerTarget`
-between 1 and 4. The **minimum is 1** (owner decision 2026-10-18: one server
-while traffic is small, to be raised gradually as it grows). It is enforced by
+between 1 and 4. The **minimum is 1** (set on 2026-10-18: one server
+while traffic is small, to be raised as it grows). It is enforced by
 `min_size`, which is runtime-managed by `deploy.yml` on whichever color is
 active — see "Diagnose a failed blue/green deploy" above if you ever see it
 drop to 0 unexpectedly. Trade-off, from the 2026-10-17 load tests: with one
@@ -249,7 +167,7 @@ then closes ALL of them in the same instant, so every user on that server reconn
   beginning of the 300 s window with the whole window available. Those three servers had no sockets connected, so the
   drain logged `total: 0`; a drain of live sockets on a real scale-in is not yet observed (read `socket drain started` /
   `socket drain finished` in the logs). The `SIGTERM` log line (`shutting down gracefully`) comes at the end of the load
-  balancer's drain, about 5 minutes later. Turn the watcher off with `DRAIN_ON_TERMINATION=false` in SSM `/ocar/prod/api-env`.
+  balancer's drain, about 5 minutes later. Turn the watcher off with `DRAIN_ON_TERMINATION=false` in SSM `/ocar/prd/api-env`.
 - **How a socket is closed matters:** `socket.conn.close()` (the transport) makes the client reconnect by itself and
   recover; `socket.disconnect(true)` makes it report "io server disconnect" and NOT reconnect. A draining server also must
   not refuse connections from a middleware (a refused client does not retry), so a late arrival is accepted and closed.
@@ -264,7 +182,7 @@ superuser, so about **178 are usable**. Every API server opens up to three pools
 `DATABASE_POOL_MAX` (requests) + `WORKER_POOL_MAX` (background jobs) + `ANALYTICS_POOL_MAX` (reports), plus one
 connection for its Postgres exporter. A deployment runs the old and the new colour together (up to 4 + 4 = 8 servers).
 
-- **Prod values** (SSM `/ocar/prod/api-env`): 8 + 6 + 2 = 16 per server (they were 15 + 10 + 4 = 29, which is 232 for
+- **Values in use** (SSM `/ocar/prd/api-env`; the code defaults are 15 + 10 + 4): 8 + 6 + 2 = 16 per server (the defaults would be 29 per server, 232 for
   8 servers, over the limit). 8 servers x 16 = 128, plus 8 exporters and 1 migration = about 137, 77% of 178.
 - **Rule:** servers at the same time x (sum of the three caps + 1) + about 5 must stay under 80% of 178 (about 142).
   Raise a cap, or the maximum fleet size, only with that sum redone. Pools fill lazily and idle connections close
@@ -272,7 +190,7 @@ connection for its Postgres exporter. A deployment runs the old and the new colo
 - **Watch:** dashboard panels "Database connections by pool" and "Waiting for a database connection"; Grafana alerts
   "Database connections high" (over 100 for 5 min), "Background job pool waiting" and "pg.Pool exhaustion".
   A pool that waits over 5 s errors, so sustained waiting means its cap is too low for the load.
-- **Change a value:** edit the three keys in SSM `/ocar/prod/api-env`; servers read it when they boot, so it takes
+- **Change a value:** edit the three keys in SSM `/ocar/prd/api-env`; servers read it when they boot, so it takes
   effect on the next deployment (or any server the autoscaler starts).
 - **RDS Proxy** was considered and declined on 2026-10-18 (new cost and failure point; the session advisory lock in
   the report refresh and the connect-time statement timeout would pin connections). Revisit it if the fleet grows past
@@ -295,24 +213,24 @@ aren't cheaply reversible the way an app deploy is).
   instance) — logs, `pg_pool_connections`, `http_request_duration_seconds`,
   `bullmq_queue_job_counts`, per-container CPU/memory (cAdvisor row on the
   `ocar-overview` dashboard), BullMQ queue depth.
-- AWS Console → EC2 → Auto Scaling Groups → `ocar-prod-asg` (blue) or
-  `ocar-prod-asg-green` (green) for instance count/health, or
+- AWS Console → EC2 → Auto Scaling Groups → `ocar-prd-asg-blue` (blue) or
+  `ocar-prd-asg-green` (green) for instance count/health, or
   `aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names
-  ocar-prod-asg ocar-prod-asg-green`. Check `/ocar/prod/active-color`
+  ocar-prd-asg-blue ocar-prd-asg-green`. Check `/ocar/prd/active-color`
   (SSM) first if you only care about the one actually serving traffic.
 - The `Color` tag (`blue`/`green`) on every ASG/instance/target-group lets
   Grafana dashboards split metrics by color during a deploy.
 
-## Archived logs (S3 + Athena, 6-month retention)
+## Archived logs (S3 + Athena)
 
 The `ocar_api` container's Pino lines are copied by Alloy to
-`s3://ocar-prod-logs-archive/logs/year=…/month=…/day=…/hour=…/` (UTC, gzip,
+`s3://ocar-prd-logs-archive/logs/year=…/month=…/day=…/hour=…/` (UTC, gzip,
 5-minute batches, deleted after 190 days). Loki stays the live-debugging path.
-Prod **metrics** are not archived to S3 — they live in Grafana Cloud only
+Metrics are archived to S3 as well (prefix `metrics/`, 90-day expiry) and also live in Grafana Cloud
 (13 months on Pro; query via its Prometheus API).
 
-- **Query:** Athena console → workgroup `ocar-prod-logs`, database
-  `ocar_prod_logs`, table `app_logs` (one `line` column = raw JSON). Saved
+- **Query:** Athena console → workgroup `ocar-prd-logs`, database
+  `ocar_prd_logs`, table `app_logs` (one `line` column = raw JSON). Saved
   queries `app-logs-errors-today` / `app-logs-by-request-id`. **Always filter
   `year`/`month`/`day`**; the workgroup cancels queries scanning >10 GB.
   Access: attach the `logs_archive_reader_policy_arn` Terraform output to the
@@ -393,7 +311,7 @@ is below the percentage).
 | `INTERNAL_ERROR` | 5xx | Server error (or no network) | Retries after 3 s, doubling to 30 s with random spread; gives up after 10 minutes of failures in a row (`BACKOFF_TIMEOUT`) and the normal path takes over | See below |
 
 The other reasons a pinger stops by itself: `FGS_DEAD` (the app's location service is gone, so the pinger would be running without protection) and `INIT_ERROR`.
-The app does not send the stop reason to the server yet, so for now you only see these through the status codes above.
+The app reports why it stopped as a `driver health event` log line with `event.type` `pinger_stopped`; search `app_logs` for it.
 
 ### Unhealthy pinger loop
 Check each morning while it rolls out:
@@ -488,11 +406,11 @@ midnight IST land on their completion day; expect a one-time shift versus yester
 
 ## Releases and rollbacks (API + web + mobile)
 
-**Order of a release:** push to `main` -> CI -> `Deploy` (API: migrations, blue/green, 10-minute
-bake, automatic flip-back) -> `Deploy Web (Vercel)`. The web workflow runs only if CI passed and
-the API deploy neither failed nor rolled back (`gate` job, `.github/scripts/web_release.py gate`),
-so a site never ships against a backend that was rolled back. PRs get preview deployments only.
-Manual run (Actions > Deploy Web (Vercel) > Run workflow, on `main`) deploys production without
+**Order of a release:** merge to `main` (CI runs) -> run `Deploy` for `prd` by hand (API: migrations, blue/green, 10-minute
+watch, automatic flip-back) -> when that Deploy run completes, `Deploy Web (Vercel)` runs for the three web apps. The web workflow deploys
+production only if CI passed and the API deploy neither failed nor rolled back (`gate` job, `.github/scripts/web_release.py gate`),
+so a site never ships against a backend that was rolled back. Pull requests get preview deployments only.
+A manual run (Actions > Deploy Web (Vercel) > Run workflow, on `main`) deploys production without
 the gate: use it only when you know the API is healthy.
 
 **What rolls back automatically**
@@ -533,20 +451,20 @@ Past root causes of app and release issues are written up in `docs/RCA_2026-12-0
 
 ## Mobile releases (Play): driver and rider
 
-Built locally (no EAS) and uploaded by the owner. The API must stay compatible with old app versions (nothing rolls back on a phone).
+The apps are built locally (not with EAS) and uploaded to Play by the account owner. The API must stay compatible with old app versions (nothing rolls back on a phone).
 
-**Version rules.** Ask the owner what is on Play before choosing numbers; never infer them from the repo.
+**Version rules.** Read what has been uploaded from Play Console before choosing numbers; the repository does not know.
 1. `versionCode` must be strictly above every code ever uploaded for that app; never reuse or lower one.
 2. `versionName` must be unique per upload and increasing. The server and support see only the name (`X-App-Version`).
 3. Bump in `apps/<app>-mobile/app.json` in a PR, merge it to `main`, and build from that `main`.
 4. A file built but never uploaded may be replaced; rename the old one `DO-NOT-UPLOAD_...` so it cannot be uploaded by mistake.
-State after the 2 Dec 2026 builds: driver 1.5.1 (8), rider 1.4.2 (8), both built and verified, awaiting upload. Last confirmed on Play: driver 1.5.0 (7), rider 1.4.0 (6). The next builds must be code 9 or higher.
+On 2 Dec 2026: driver 1.5.1 (8) and rider 1.4.2 (8) were built and verified for upload; the last versions confirmed on Play were driver 1.5.0 (7) and rider 1.4.0 (6). Once those are uploaded, the next builds need code 9 or higher.
 
-**Build** (the recipe is in the owner's notes; the points that bite):
+**Build** (the steps, and the points that bite):
 - Export a clean `main` (`git archive origin/main`) into a short folder (Windows long paths). Never use a working checkout: its `.env` / `.env.local` point the app at the emulator (`http://10.0.2.2:4000`) and would ship.
 - Copy each app's `google-services.json` (untracked); hoisted install (`pnpm install --no-frozen-lockfile --config.node-linker=hoisted`); `expo prebuild --platform android --clean --no-install`; `org.gradle.jvmargs=-Xmx4096m`, `org.gradle.parallel=false`.
 - `EXPO_PUBLIC_PAYU_ENV=prod NODE_ENV=production`, then `gradlew bundleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon` (driver about 20 minutes, rider about 30 when the machine is busy). Needs about 10 GB of free disk and several GB of free RAM: do not run an emulator at the same time.
-- Signed by the `withReleaseSigning` plugin from `~/.gradle/gradle.properties` (`OCAR_UPLOAD_*`); keystore `C:/keys/ocar-upload.jks`.
+- Signed by the `withReleaseSigning` Expo plugin, which reads `OCAR_UPLOAD_*` from `~/.gradle/gradle.properties`. The upload keystore is held by the account owner and is not in the repository.
 
 **Verify every file before handing it over:**
 - `keytool -printcert -jarfile app.aab`: SHA-1 `25:89:08:2C:03:59:5A:5C:4F:97:C5:97:C9:E5:E7:47:A9:CB:1C:1E`.
@@ -567,7 +485,7 @@ The apps ask `GET /api/v1/app/version-policy?app=<driver|rider>&platform=android
 | Below `app_update_<app>_android_recommended` | Soft "update available" sheet; can be snoozed 72 hours; on a Play install the update downloads inside the app |
 | Otherwise, or `app_update_enabled` is `false` | Nothing |
 
-Settings: Admin > Config > System Config. They are read live and take effect within about 30 seconds. Both `_min` and `_recommended` default to `0.0.0`, which means **no prompt at all**.
+Settings: Admin > Config > System Config. A change saved there applies at once. Both `_min` and `_recommended` default to `0.0.0`, which means **no prompt at all**.
 
 - **To prompt for a new build:** set `app_update_driver_android_recommended` (and the rider one) to the new version only **after** it is live on Play to the users it is meant for; otherwise people are told to update to something they cannot get.
 - **`_min` blocks everyone below it.** Raise it only when old versions must stop working (an incompatible API change), and not before most users have updated.
@@ -599,17 +517,15 @@ the result (`--prebuilt`, which is not subject to that check).
 > Use `pnpm env:edit <env>` (see `docs/INFRA_ENVIRONMENTS.md`, "Editing API settings"). It does the pull, the edit, a masked diff,
 > a version check and the push for you. The manual commands below are the same steps by hand.
 
-All of it lives in one SSM `SecureString` parameter, `/ocar/prod/api-env` —
+All of it lives in one SSM `SecureString` parameter, `/ocar/prd/api-env` —
 there's no Terraform resource for it (`iam.tf` only grants read access, it's
 never created by `apply`). To change one value you must pull the whole
-blob, edit it, and push the whole thing back (this is the exact ergonomic
-pain flagged in `CLAUDE.md`'s "Pending Ops Actions" as a candidate for a
-proper secrets manager later):
+blob, edit it, and push the whole thing back:
 ```bash
-aws ssm get-parameter --name /ocar/prod/api-env --with-decryption \
+aws ssm get-parameter --name /ocar/prd/api-env --with-decryption \
   --query 'Parameter.Value' --output text > api-env.txt
 # edit api-env.txt by hand
-aws ssm put-parameter --name /ocar/prod/api-env --type SecureString \
+aws ssm put-parameter --name /ocar/prd/api-env --type SecureString \
   --value "$(cat api-env.txt)" --overwrite
 rm api-env.txt   # don't leave decrypted secrets on disk
 ```
@@ -617,8 +533,8 @@ Then roll whichever color currently has running instances so they pick it
 up (they only read SSM at boot) — normally just the active one, since the
 idle color sits at 0 instances between deploys:
 ```bash
-ACTIVE=$(aws ssm get-parameter --name /ocar/prod/active-color --query 'Parameter.Value' --output text)
-ACTIVE_ASG=$([ "$ACTIVE" = "blue" ] && echo "ocar-prod-asg" || echo "ocar-prod-asg-green")
+ACTIVE=$(aws ssm get-parameter --name /ocar/prd/active-color --query 'Parameter.Value' --output text)
+ACTIVE_ASG="ocar-prd-asg-$ACTIVE"
 aws autoscaling start-instance-refresh \
   --auto-scaling-group-name "$ACTIVE_ASG" \
   --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":100}'
@@ -646,11 +562,10 @@ copied `DATABASE_URL`, put the current secret's password in it (`pnpm env:edit <
 
 ## PayU collections
 
-PayU collects ride fares, driver wallet top-ups and package purchases
-(design: `docs/superpowers/specs/2026-10-06-payu-collections-migration-design.md`).
-Razorpay/RazorpayX stays for driver payouts — keep its keys.
+PayU collects ride fares, driver wallet top-ups and package purchases.
+Razorpay/RazorpayX stays for driver payouts: keep its keys.
 
-**Required env** (in the `api-env` SSM blob, `/ocar/{prod,staging}/api-env`):
+**Required env** (in the `api-env` SSM blob, `/ocar/{prd,stg}/api-env`):
 
 | Key | Value |
 |---|---|
@@ -666,17 +581,16 @@ go in **before** the image: a deploy without them fails the idle color's
 health check and never takes traffic (safe, but the deploy fails).
 
 1. Pull, edit, push the whole blob (same as "Rotate a secret" above; staging:
-   `/ocar/staging/api-env`):
+   `/ocar/stg/api-env`):
    ```bash
-   aws ssm get-parameter --name /ocar/prod/api-env --with-decryption \
+   aws ssm get-parameter --name /ocar/prd/api-env --with-decryption \
      --query 'Parameter.Value' --output text > api-env.txt
    # add PAYU_KEY, PAYU_SALT, PAYU_ENV, USER_APP_URL, DRIVER_APP_URL; verify API_BASE_URL
-   aws ssm put-parameter --name /ocar/prod/api-env --type SecureString \
+   aws ssm put-parameter --name /ocar/prd/api-env --type SecureString \
      --value "$(cat api-env.txt)" --overwrite
    rm api-env.txt
    ```
-2. Then deploy the image tag (normal merge-to-`main` deploy, or the `Deploy`
-   workflow for staging). New instances read SSM at boot.
+2. Then deploy (see "Deploy new API code"). New instances read SSM at boot.
 3. PayU dashboard → Developers → Webhooks → Create Webhook → URL
    `https://<api>/api/v1/payments/webhook/payu`, events **Successful**,
    **Failed**, **Refund**, **Dispute** (refund/dispute are acknowledged and
@@ -728,10 +642,9 @@ VALUES ('mobile_payments_enabled', 'true', 'Driver app native PayU payments')
 ON CONFLICT (key) DO UPDATE SET value = 'true';   -- set 'false' to switch off
 ```
 
-Config reads are cached for a few minutes (`CONFIG_CACHE_TTL_SECONDS`); expect the change to apply within that window.
+A change saved in the admin portal applies at once; a change made directly in SQL can take up to 30 seconds (`CONFIG_CACHE_TTL_SECONDS`).
 
-**Rollout order:** ship the app with the flag off → enable for internal drivers on **test keys** (`PAYU_ENV=test`, EAS
-`preview`/`development` builds) → switch to live keys + `PAYU_ENV=prod` and use a **production** EAS build (it is
+**Rollout order:** ship the app with the flag off → enable for internal drivers on **test keys** (`PAYU_ENV=test`, debug or test builds) → switch to live keys + `PAYU_ENV=prod` and use a **release** build (it is
 built with `EXPO_PUBLIC_PAYU_ENV=prod`; a build and server on different environments refuse to open the sheet) → one
 small live ₹ UPI payment on a real phone (UPI intent cannot be tested in PayU test mode) → enable for everyone → only
 then restore `driver_minimum_balance` to 500.
@@ -777,7 +690,7 @@ guesses an owner.
 
 ## Offers and coupons
 
-Design: `docs/superpowers/plans/2026-11-03-offers-and-coupons.md`. Money model: the rider pays the post-offer amount, the
+Money model: the rider pays the post-offer amount, the
 driver is paid that same amount (not the gross fare), and no commission is taken while `commission_percent` is 0. Offers
 only apply while `commission_percent` is 0 and never in package-billing cities, so restoring commission by hand stops new
 offers on its own. The commission holiday itself is switched on and off manually.
@@ -792,7 +705,7 @@ offers on its own. The commission holiday itself is switched on and off manually
 | `offers_cashback_enabled` | Cashback benefits. Leave off until riders can spend wallet credit. |
 | `offers_max_discount_percent` | Hard cap on any discount as a percent of the fare (default 15). |
 
-**Go-live order:** staging soak -> prod `offers_enabled=true` with cash discounts still off -> raise the driver app minimum
+**Go-live order:** staging soak -> prd `offers_enabled=true` with cash discounts still off -> raise the driver app minimum
 version (`app_update_driver_android_min`) once the driver release that understands discounted fares is out -> only then
 `offers_cash_discounts_enabled=true`. Cashback last.
 
@@ -801,7 +714,7 @@ booked keep their discount.
 
 **Metrics** (Grafana, `offers_*`):
 - `offers_redemptions_total{status}` - reserved / consumed / released / reversed.
-- `offers_preview_rejections_total{reason}` and `offers_reserve_refused_total{reason}` - spikes in `BUDGET_EXHAUSTED` or
+- `offers_preview_rejections_total{reason}` and `offers_reserve_refused_total{reason}` - spikes in `BUDGET` or
   `DISABLED` mean an offer ran out or was ended while riders still see it.
 - `offers_budget_remaining{offer}` - burn rate per offer.
 
@@ -830,15 +743,13 @@ Admin -> **Broadcasts** (super admin and ops admin). Pick drivers or riders, nar
 - **Test first.** Tick "Specific phone numbers only" and type your own number (up to 10). Those sends are not counted against the daily limit. The check lists who each number belongs to (name and driver code), so a mistyped number is caught before you send.
 - **Daily limit applies to offers only.** A person gets at most 2 offers in any 24 hours (`BROADCAST_DAILY_CAP_PER_PERSON` in `api/src/constants/limits.ts`). Anyone over it is left out of an offer and counted under "Left out". **Announcements are never limited**, so an urgent notice always goes out, and they do not use up a person's offers. Sends to typed phone numbers never count. Offers are only allowed 10:00-21:00 IST: an offer whose retry lands after 21:00 stops, and the history shows "Failed" with the reason and how many it reached out of how many it was meant for.
 - **Sent broadcasts** (below the form) updates itself for a couple of minutes after a send. Columns: *Notified* = an in-app notification was created; *Pushed* = Firebase accepted the push for at least one of their phones (not proof they saw it); *In-app only* = no registered phone, or the result is still arriving (marked *); *Refused* = Firebase rejected every phone (invalid phones are removed from our list); *Opened* = the person tapped the push, or opened it in the driver app's notification list (both apps mark it read on a tap; an app version from before this change does not, so those taps are not counted); *Left out* = switched this type off, or over the daily limit (at the check, or by the time it was sent: the check is a snapshot, so someone may have used up their limit on another broadcast in between). A row marked *before tracking* was sent by an older release that kept no per-person records: only how many it went to is known, and the other columns show a dash.
-- **Size.** Built and measured for about 100,000 people in one send: roughly 100 seconds, about 1,000 people a second, 201 Firebase calls (people are sent in groups of 500, one database statement and one Firebase call per group), nothing queued per person and no extra Redis memory. The earlier one-job-per-person design took about 4.6 minutes just to queue 100,000 pushes and put all of them in the same queue as "driver arrived" pushes. Knobs in `api/src/constants/limits.ts`: `BROADCAST_CHUNK_SIZE` (500 = Firebase's limit per call) and `BROADCAST_CHUNK_PAUSE_MS` (250 = the ramp; lower it to go faster, raise it to be gentler on Firebase's 600,000 per minute shared limit). A send reads all its recipient ids into memory first (fine to about 1 million).
+- **Size and pacing.** Tested at about 100,000 people in one send (roughly 100 seconds). People are sent in groups of 500 (`BROADCAST_CHUNK_SIZE`, Firebase's per-call limit) with `BROADCAST_CHUNK_PAUSE_MS` (250) between groups: lower it to go faster, raise it to be gentler on Firebase's shared limit of 600,000 per minute. Both are in `api/src/constants/limits.ts`.
 - **Firebase trouble.** A group whose Firebase call fails for a reason a retry can fix is retried for just those phones, 3 times in all, pausing longer each time. After that the person shows as *Refused* with reason `fcm_unavailable` in `notification_logs.failure_reason`.
 - **No live toast for broadcasts.** A broadcast no longer sends a live socket update to each connected app (that was a Redis write per person). The push is the alert, and the app's notification list refreshes when it is opened.
 - **Riders:** the rider app has no notification list (by design: ride updates live on the ride and Trips screens), so a rider with no registered phone does not see a broadcast at all. The preview warns about this.
 - **Picture and tap screen (optional).** *Picture*: an `https://` link, shown large in the Android notification (a wide 2:1 picture under 1 MB works best); the form previews it and refuses anything that is not https, because Firebase rejects a malformed picture link for the whole message. The picture is fetched by the phone, so the link must stay up while people may still receive it. *When they tap it*: a screen key, never a path. Riders: home, offers, trips. Drivers: home, wallet, earnings, documents (`BROADCAST_LINKS` in `broadcast.service.ts`; the apps map each key to a route in `pushRouting.ts`). With none chosen a tap opens the app (drivers land on their notification list). An app that does not know a key just opens the app. Action buttons are not supported: they need the app to build the notification itself instead of the system doing it.
 - **If a send stops part way** (a deploy or a crash), it is retried automatically and only notifies people who have not been notified yet; nobody gets it twice. Status *Failed* means every retry failed: check the API logs for `broadcast:`.
-- **Deploying migrations 145-147.** Measured on a laptop copy with 3 million `notification_logs` rows (1.2 GB): 145 is instant; 146 (linking old rows) took about 32 s with a handful of old broadcasts, mostly one scan of the table (no index to narrow it), and only locks the rows it links; 147 (the unique index) took about 7 s and makes writes to `notification_logs` wait for that long (ride-event notifications, in-app feed). Check the row count on prd first (about 10 s of 145 per million rows) and deploy at a quiet hour. The runner wraps each file in a transaction, so `CREATE INDEX CONCURRENTLY` is not available.
 - **Sending the same broadcast twice.** The same title, text, type and audience from the same admin within 2 minutes is refused (409), so a double click or a retried request cannot notify everyone twice. A send to typed phone numbers is exempt.
-- **Broadcasts sent before tracking** (migrations 145-147) keep their real results: the old release recorded each person's push result on their notification row, and 146 links those rows to their broadcast by owner kind, type, title and text within 2 hours. Verified on a copy of the data: pushed, refused, in-app only and opened all matched. One limit: if the same text was sent twice and the second started before the first finished sending, a person who got both can have one row attributed to the wrong one (the data cannot tell them apart); it only moves a historic count by a row or two.
 - Data: `notification_broadcasts` (one row per send, with counts) and `notification_logs.broadcast_id` (one row per person per send, unique).
 
 ### Broadcast pictures (upload)
@@ -862,7 +773,7 @@ Each upload gets a new random name and is served with a one-year cache header, s
 
 Admin -> **Admins** (super admin only). A super admin invites by email and role; the invitee gets a link (valid **48 hours**, usable **once**) and sets a password on `/accept-invite`.
 
-- **Expired invites.** An unanswered invite is shown as **Expired** once its 48 hours pass (the row itself still says `pending` until someone tries the link; every list, the duplicate check and the accept page treat it as expired). The person can simply be invited again, and the row has an "Invite again" button that pre-fills the form. Before this change an expired invite kept blocking new ones until someone revoked it.
+- **Expired invites.** An unanswered invite is shown as **Expired** once its 48 hours pass (the row itself still says `pending` until someone tries the link; every list, the duplicate check and the accept page treat it as expired). The person can simply be invited again, and the row has an "Invite again" button that pre-fills the form.
 - **Already an admin.** Inviting an address that already has an admin account (any letter case, including a removed one: `admins.email` is unique across all of them) is refused up front with "An admin account with this email already exists". Addresses are trimmed and lower-cased.
 - **Password rule.** At least **12** characters (64 at most), no character-mix rules, no expiry (NIST SP 800-63B-4). A new password is refused if it contains `ocar` or the first part of the person's email (4+ characters), or if it appears in a known data breach. The breach check uses Have I Been Pwned's range API: only the first 5 characters of the password's SHA-1 leave the server, with padding on, and a timeout or outage **lets the password through** (it can never stop an activation). Switch it off with `PASSWORD_BREACH_CHECK=off` on a network with no outbound access. The check only runs for someone holding a live invite, so the public endpoint cannot be used to test passwords. Existing admins are not affected: the login form keeps its old 8-character floor, so nobody is locked out.
 - **Audit log** (Admin -> Audit Log, super admin): `admins.invite_create` (who invited which address as which role), `admins.invite_revoke`, `admins.invite_accept` (the new admin is the actor; records who invited them) and the existing `admins.status_change`. Tokens are never written to the audit log, the database (only a SHA-256 hash) or the server logs.
@@ -877,11 +788,8 @@ Admin -> **Admins** (super admin only). A super admin invites by email and role;
   **Not recommended: Google's SMTP relay (`smtp-relay.gmail.com`).** It is meant for servers whose public IP addresses are registered in the Admin console. A test from an unregistered address was refused at the first greeting ("421 4.7.0 Try again later, closing connection"), and our servers' addresses change on a blue/green deploy. Use it only if the API gets a fixed outbound address that is registered there.
 - **Copy link, Resend, and "did the email go out".** After **Send Invite** the panel stays open and shows the activation link with a **Copy link** button: it is shown **only then** (the server keeps just a hash of the token), and the response is sent with `Cache-Control: no-store`. If email is not set up or fails, copy it and send it yourself (WhatsApp, Slack). **Resend** (envelope icon on a live or lapsed invite) issues a **new** link: the old one stops working at once, the 48 hours start over, and a new email goes out naming the person who resent it. Rules: not on an accepted or revoked invite, not for someone who has become an admin, and **not within 60 seconds** of the last send ("Wait N seconds before resending"). Each row shows what happened to its email: "Sending email..." then "Email sent", or "Email failed: <the mail server's own reason>" (for example `535 5.7.8 Username and Password not accepted` for a wrong app password, `connect ECONNREFUSED` for an unreachable server). A failure is only shown once the job has used its 3 attempts, so a hiccup that a retry fixes never shows as failed. If the email job cannot even be queued (Redis down) the invite is kept, marked failed, and the link is still shown. Invites from before this feature show nothing about their email. Audit: `admins.invite_resend`.
 - **Throttle on the public invite endpoints.** `GET /admin/invites/verify` allows 20 **failed** lookups per minute per address, `POST /admin/invites/redeem` 10 failed attempts per minute per address (HTTP 429, `RATE_LIMIT_EXCEEDED`). Only failures count, so people opening their own link are never slowed. The token is 256 bits, so this is defence in depth, not the main protection.
-- **Deploy note (migration 156).** Adds four columns to `admin_invites` (`email_status`, `email_error`, `email_updated_at`, `link_issued_at`), all with defaults: expand-only, instant, the previous release ignores them. During the deploy overlap an invite created by an old server shows "unknown" email state until the new code touches it.
-- **Managing other admins (super admin only).** On the Admins page each other admin's row has: change role, reset 2FA (only shown when they have it), sign out everywhere, remove, and suspend. Each of the first four asks for the acting admin's own password again (a wrong one is a 403 and shows in the dialog; 10 wrong tries per 15 minutes per admin, then 429). Nobody can do these to their own account. Removing also needs the target's email typed. Changes apply on the target's very next request, not after the 20-second principal cache: the cache entry is dropped, and `admins.sessions_valid_from` makes any access token issued before a sign-out/removal/2FA-reset stop working at once. The last active super admin cannot be demoted, suspended or removed (409 `ADMIN_LAST_SUPER`, enforced under a row lock). A removed admin is soft-deleted and their email becomes `name+removed-<id>@domain`, so the original address can be invited again. Audit actions: `admins.role_change`, `admins.remove`, `admins.reset_2fa`, `admins.sign_out`, `admins.status_change`; none store a password hash or 2FA secret (suspend used to store the whole row; it now stores only the list columns).
-- **Deploy note (migration 158).** Adds nullable `admins.sessions_valid_from`: expand-only, instant, ignored by the previous release.
-- **Optional name (migration 159).** The invite form has an optional Name (max 120; whitespace and control characters are collapsed). It is stored on the invite, greets the person in the email ("Hi Priya,"), and is copied to `admins.full_name` when they accept; the admin and invite lists show it above the address. Nullable column, expand-only.
-- **Still open: mandatory 2FA is switched off.** `api/src/middleware/auth.middleware.ts` has `const mustEnrollTotp = false && ...` (commit 3ce664e4, "temp: hard-disable mandatory TOTP enrollment for dev (revert before ship)"), so super and finance admins can work with a password alone. Re-enable it once the Security page's setup flow has been tested with real accounts, otherwise every such admin is locked out until they enrol.
+- **Managing other admins (super admin only).** On the Admins page each other admin's row has: change role, reset 2FA (only shown when they have it), sign out everywhere, remove, and suspend. Each of the first four asks for the acting admin's own password again (a wrong one is a 403 and shows in the dialog; 10 wrong tries per 15 minutes per admin, then 429). Nobody can do these to their own account. Removing also needs the target's email typed. Changes apply on the target's very next request, not after the 20-second principal cache: the cache entry is dropped, and `admins.sessions_valid_from` makes any access token issued before a sign-out/removal/2FA-reset stop working at once. The last active super admin cannot be demoted, suspended or removed (409 `ADMIN_LAST_SUPER`, enforced under a row lock). A removed admin is soft-deleted and their email becomes `name+removed-<id>@domain`, so the original address can be invited again. Audit actions: `admins.role_change`, `admins.remove`, `admins.reset_2fa`, `admins.sign_out`, `admins.status_change`; none store a password hash or 2FA secret.
+- **Mandatory 2FA is switched off.** `api/src/middleware/auth.middleware.ts` has `const mustEnrollTotp = false && ...`, so super and finance admins can work with a password alone. Re-enable it only after the Security page's setup flow has been tested with real accounts, otherwise those admins are locked out until they enrol.
 
 ## Admin audit trail (Admin -> Audit Log, super admin)
 
@@ -895,8 +803,6 @@ What is recorded, and how to trust it.
 - **Nightly jobs** (scheduler queue, IST): 03:10 `audit_verify_chain`, 03:40 `audit_archive_day` (production only): yesterday's rows (UTC day) are written to `s3://<S3_BUCKET_NAME>/audit-archive/YYYY/MM/YYYY-MM-DD.ndjson.gz`. Re-running is safe (same key). This copy is what lets a wiped or rewritten table be noticed and rebuilt. **Put a lifecycle rule on the `audit-archive/` prefix that keeps it for the retention period below and never expires it sooner** (not done yet).
 - **Retention.** The table keeps everything (admin write volume is small, so no partitioning or purge). Keep the S3 archive at least 7 years unless counsel says otherwise.
 - **Alerts to people.** A successful sensitive action (`drivers.delete`, any `*balance*`, `system_config.*`, `maintenance_mode.*`, `admins.*`, rate-card create, force-resolve, 2FA reset, sign-out, role change, audit export) sends a push + in-app notification to every super admin. The list is `RISKY` in `lib/audit-log.ts` (kept in step with `isRiskyAction` in `apps/admin/lib/audit-log-model.ts`).
-- **Tests that clear admins.** `cleanupAdmins()` (tests only) deletes audit rows with `session_replication_role = 'replica'` because the triggers would refuse; `clearAllTables()` sets `ocar.allow_audit_truncate`.
-- **Deploy note (migration 162).** Adds nullable/defaulted columns, two triggers and a function to `admin_audit_log`; `target_id` becomes nullable. Expand-only: the previous release's INSERT still works (old rows queued during the deploy have no `occurred_at` and get one from the trigger).
 
 ## Driver identity verification (selfie + number plate)
 
@@ -963,7 +869,7 @@ Same pattern for the other 8 parameters (`grafana-url`, `slack-webhook-url`,
 comma-separated numbers, e.g. `"39,44"`, `sm-access-token`, `sm-url`,
 `usage-insights-datasource-uid`) — use `--type String` for the non-secret
 ones. No instance refresh needed (Terraform reads SSM live at `plan`/`apply`
-time, unlike the boot-time-only params in `/ocar/prod/*`). Then:
+time, unlike the boot-time-only params in `/ocar/prd/*`). Then:
 ```bash
 cd infra/terraform/observability
 terraform plan   # no -var/-var-file needed, ever
@@ -975,14 +881,14 @@ terraform apply
 Staging is `stg`. Bring-up, changes (instance, database) and teardown are in `docs/STG_ENVIRONMENT.md`:
 `pnpm infra:stg:init|check|plan|apply`, and `pnpm infra:stg:destroy` to remove it. A push to `develop` deploys to it.
 
-## Who can do what (current gaps — see CLAUDE.md "Pending Ops Actions")
+## Who can do what (access and protections, as checked on 2 December 2026)
 
-- Deploys to `main` currently run with **no human approval gate** — the
-  `production` GitHub Environment referenced in `deploy.yml` doesn't exist
-  yet, so it's inert. Needs repo admin to create it.
-- No branch protection on `main` — a direct push bypasses PR review
-  entirely (CI still has to pass before *deploy*, but not before *merge*).
-
-Whoever has GitHub org/repo admin rights should close these before treating
-this pipeline as fully production-hardened — exact `gh api` commands are in
-`CLAUDE.md`.
+- **Production deploys** are released by hand and run in the `prd` GitHub Environment, which has required reviewers and a deployment-branch policy.
+  `stg` has no protection rules and deploys on every push to `develop`.
+- **`main` has no ruleset, and pull requests have been merged without an approving review**, so a review is not enforced. Whether required status checks
+  are set could not be read with the access used (the branch-protection API answered 404 for a non-admin account). A repository admin should confirm in
+  Settings > Branches and add protection if it is missing: require a pull request and the CI jobs `Lint`, `Typecheck API`, `Test API` and the three app typechecks.
+- **The repository is public.** Nothing secret may be committed: secrets live in SSM and in GitHub Actions secrets. CI runs a Trivy scan for dependency
+  vulnerabilities (critical), and for misconfiguration and secrets (critical and high), on every push and pull request. GitHub's own secret scanning and
+  push protection are free on public repositories; confirm in Settings > Code security that both are on (not readable with the access used).
+- **Admin 2FA is not enforced** (see "Admin accounts").
