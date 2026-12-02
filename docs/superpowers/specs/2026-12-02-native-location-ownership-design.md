@@ -32,8 +32,7 @@ Goals
 - G4. No JavaScript wake-up per fix for server sync; JavaScript receives positions only for the UI.
 - G5. Reversible by server setting, without a new binary, as the pinger is.
 
-Non-goals: iOS (the Kotlin module is Android only; our release process produces local Play `.aab` files and I found no iOS build step, not
-verified further), sensor events, rider app tracking, changing fare formulas.
+Non-goals: iOS (the Kotlin module is Android only; evidence in section 8), sensor events, rider app tracking, changing fare formulas.
 
 ## 3. Target architecture
 
@@ -72,6 +71,14 @@ distance) as a health event, compared offline with the JavaScript trail of the s
 
 Enforcement (open decision, section 8): the server records which source owns a ride's trail and ignores `/track` batches from the other.
 
+What a trail gap costs today (read from `measureTrailKm` and the one-way settlement in `rides.service.ts`, `constants/limits.ts`): only one-way
+rides bill on the trail. A gap is 120 s or more of silence with 300 m or more moved (`GPS_GAP_SECONDS`, `GPS_GAP_MIN_METRES`). Each gap is filled
+with a route between the fixes either side (the 5 biggest, `GPS_MAX_ROUTED_GAPS`; others use straight line times `ROAD_FACTOR`). If the
+silent-while-moving time is over 20% of the ride (`GPS_MAX_SILENT_SHARE`), or the total is over 2.5 times the booked km, the trail is untrusted:
+the fare stays at the estimate and the ride is flagged for review. With fewer than 2 fixes the estimate also stands (not flagged). Any
+trail-based fare is held within a band around the estimate. So a gap is bounded and visible, not silent. A trail built from a faked source can
+also earn an airport toll, which is flagged for review.
+
 ## 6. Stages (each shippable and reversible)
 
 0. On branches now, not pushed: start guard, start-error text, `liveOnly` server path, native live position in rides, vivo Autostart step.
@@ -85,8 +92,12 @@ Enforcement (open decision, section 8): the server records which source owns a r
 
 - Not fixed by native: Android 14+ refuses to create a location service from the background (the start guard addresses our own timing);
   phone-maker force-stops and cleaners; revoked permission; the driver swiping the app away.
-- Unknown: whether Android restarts a killed native service for us (to verify before stage 4); how the fare treats a trail gap today (read
-  `lib/fare.ts` before stage 3); the battery saving from removing the 3 s JavaScript wake-ups (measure with Android vitals or `batterystats`).
+- Checked on 2 Dec, answer: the fare treats a trail gap as bounded (section 5).
+- Checked, not answered: whether Android restarts a killed native service for us. The Android docs say a service killed under memory pressure is
+  restarted later (Service, "Process Lifecycle") and that `START_STICKY` leaves it in the started state, but the pages read do not say whether
+  such a system restart is exempt from the background-start rule, and a location service created in the background can throw
+  `SecurityException` even with an exemption (troubleshooting page). Needs a device test on Android 15 and 16 before stage 4.
+- Unknown: the battery saving from removing the 3 s JavaScript wake-ups (measure with Android vitals or `batterystats`).
 - Release cost: each native change is a Play release; 1.5.1 reached about a quarter of active drivers after a day.
 - Native code is harder to test and observe: stage 1 and a `driver health event` for every native stop reason are conditions, not extras.
 
@@ -94,5 +105,8 @@ Enforcement (open decision, section 8): the server records which source owns a r
 
 1. Trail upload under the ping token (section 4) versus giving native a scoped driver credential.
 2. How single-source ownership is enforced (server records the owner of each ride's trail, or the client decides once at ride start).
-3. Whether iOS drivers exist; if they do, they stay on JavaScript and this ships Android only.
+3. iOS. Checked on 2 Dec: `apps/driver-mobile/app.json` carries an iOS block (bundle id, entitlements, background modes) and `package.json` has an
+   `expo run:ios` script, but `eas.json` has no iOS build profile, CI and the runbook never mention iOS, and Play `.aab` files are built locally
+   (no EAS). So iOS looks like unused scaffolding. I cannot rule out a hand-made App Store build; the owner should confirm. If iOS drivers exist
+   they stay on JavaScript and this ships Android only.
 4. The stage 2 pass mark.
