@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('@/modules/rides/rides.repository', () => ({ findSilentOnTripDrivers: vi.fn() }))
 vi.mock('@/modules/notifications/notifications.service', () => ({ notifyAllAdmins: vi.fn(), notifyOwner: vi.fn() }))
@@ -8,6 +8,7 @@ import * as repo from '@/modules/rides/rides.repository'
 import { notifyAllAdmins, notifyOwner } from '@/modules/notifications/notifications.service'
 import { client as redis } from '@/db/redis'
 import { alertSilentDrivers, SILENT_ALERT_SECONDS } from '@/modules/rides/silent-drivers'
+import { register } from '@/observability/registry'
 
 const row = { ride_id: '1212', driver_id: '615', driver_name: 'Tapas Ray', silent_seconds: 4 * 60, last_fix_epoch: 1_000 }
 
@@ -61,5 +62,40 @@ describe('alertSilentDrivers', () => {
     vi.mocked(notifyAllAdmins).mockRejectedValueOnce(new Error('db down'))
     await alertSilentDrivers()
     expect(notifyAllAdmins).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('drivers_on_trip_silent gauge', () => {
+  const scrape = async () => (await register.getSingleMetricAsString('drivers_on_trip_silent')).split('\n').find((l) => l.startsWith('drivers_on_trip_silent'))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('reports how many on-trip drivers have been silent for 3 minutes', async () => {
+    vi.setSystemTime(new Date('2026-12-02T11:00:00Z')) // past the cache of any earlier scrape
+    vi.mocked(repo.findSilentOnTripDrivers).mockResolvedValue([row, { ...row, ride_id: '9', driver_id: '7' }])
+    expect(await scrape()).toBe('drivers_on_trip_silent 2')
+    expect(repo.findSilentOnTripDrivers).toHaveBeenCalledWith(SILENT_ALERT_SECONDS)
+  })
+
+  it('asks the database at most once per 30 seconds, then again', async () => {
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
+    vi.mocked(repo.findSilentOnTripDrivers).mockResolvedValue([row])
+    await scrape(); await scrape()
+    expect(repo.findSilentOnTripDrivers).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date('2026-12-02T12:00:31Z'))
+    vi.mocked(repo.findSilentOnTripDrivers).mockResolvedValue([])
+    expect(await scrape()).toBe('drivers_on_trip_silent 0')
+    expect(repo.findSilentOnTripDrivers).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads 0 instead of a stale number when the count fails', async () => {
+    vi.setSystemTime(new Date('2026-12-02T13:00:00Z'))
+    vi.mocked(repo.findSilentOnTripDrivers).mockRejectedValue(new Error('db down'))
+    expect(await scrape()).toBe('drivers_on_trip_silent 0')
   })
 })
