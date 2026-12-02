@@ -62,6 +62,15 @@ describe('updateLocation', () => {
     expect(repo.upsertDriverLocation).not.toHaveBeenCalled()
   })
 
+  it('a live-only position is shown live but leaves no trail, breadcrumb or snapping', async () => {
+    await updateLocation(DRIVER, ping(), { liveOnly: true })
+    expect(repo.upsertDriverLocation).toHaveBeenCalledTimes(1)
+    expect(socketEvents.sendAdminDriverUpdate).toHaveBeenCalledTimes(1)
+    expect(socketEvents.sendDriverLocation).toHaveBeenCalledWith('777', expect.objectContaining({ rideId: '777', lat: 20.3, lng: 85.8 }))
+    expect(enqueueBreadcrumb).not.toHaveBeenCalled()
+    expect(snapTrailToRoads).not.toHaveBeenCalled()
+  })
+
   it('replaces an absurd device clock with server time (it is the partition key)', async () => {
     await updateLocation(DRIVER, ping({ recordedAt: '1970-01-01T00:00:00Z' }))
     const used = vi.mocked(repo.upsertDriverLocation).mock.calls[0]![0].recordedAt

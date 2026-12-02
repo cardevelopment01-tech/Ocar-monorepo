@@ -522,7 +522,7 @@ export async function updateLocation(driverId: bigint, data: {
   heading?: number
   speed?: number
   recordedAt: string
-}) {
+}, opts: { liveOnly?: boolean } = {}) {
   const inRange = (v: unknown, min: number, max: number): v is number =>
     typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
   if (!inRange(data.lat, -90, 90) || !inRange(data.lng, -180, 180)) {
@@ -616,6 +616,9 @@ export async function updateLocation(driverId: bigint, data: {
     heading:    heading ?? 0,
     speed_kmph: speed ?? 0,
   })
+  // A position from the native pinger, not the app's own tracking: shown live (rider map, admin map, silent-driver clock) but kept out of the
+  // trail, the fare breadcrumbs and the ETA sampling, so the same stretch of road is never recorded twice.
+  if (opts.liveOnly) return
   // Shadow ETA (phase B): off unless eta_shadow_enabled, samples at most every 30 s per ride, never throws or delays the ping.
   void recordShadowPing(rideId, current.lat, current.lng)
 
