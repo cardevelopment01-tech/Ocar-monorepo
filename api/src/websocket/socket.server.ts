@@ -370,8 +370,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       socket.data.openChatRideId = undefined
     }))
 
-    socket.on('disconnect', () => {
-      log.info('socket disconnected')
+    socket.on('disconnect', (reason) => {
+      log.info({ reason }, 'socket disconnected')
     })
   })
 
