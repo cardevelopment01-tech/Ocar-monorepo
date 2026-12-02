@@ -862,6 +862,8 @@ const RIDE_SELECT_SQL = `SELECT
        avc.display_name AS assigned_category_name,
        ST_Y(dls.location::geometry) AS driver_current_lat,
        ST_X(dls.location::geometry) AS driver_current_lng,
+       -- Age of that snapshot in seconds (server clock), so a client can say "updated 40 s ago" without trusting its own clock.
+       EXTRACT(EPOCH FROM (now() - dls.recorded_at))::int AS driver_location_age_s,
        p.status AS payment_status,
        p.commission_percent, p.commission_amount, p.driver_earning,
        -- Who force-ended the ride (admin override / inactivity sweeper), so a client that
