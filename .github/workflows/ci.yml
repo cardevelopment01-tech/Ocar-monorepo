@@ -28,6 +28,7 @@ jobs:
       driver: ${{ steps.diff.outputs.driver }}
       admin: ${{ steps.diff.outputs.admin }}
       mobile: ${{ steps.diff.outputs.mobile }}
+      native: ${{ steps.diff.outputs.native }}
       code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +41,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -u
-          all() { for k in api user driver admin mobile code; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in api user driver admin mobile native code; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           if [ "$EVENT" != "pull_request" ]; then all; exit 0; fi
           FILES=$(git diff --name-only "$BASE...$HEAD") || { echo "diff failed, running everything"; all; exit 0; }
           if [ -z "$FILES" ]; then echo "empty diff, running everything"; all; exit 0; fi
@@ -53,6 +54,7 @@ jobs:
           flag driver '^apps/driver/'
           flag admin  '^apps/admin/'
           flag mobile '^apps/(rider-mobile|driver-mobile)/'
+          flag native '^apps/driver-mobile/modules/ocar-tracking/'
           # lint covers every workspace: needed whenever any code area changed (docs, infra and load-test changes skip it)
           if has "$SHARED" || has '^(api|apps)/'; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
 
@@ -309,10 +311,31 @@ jobs:
   # One check that is red if anything failed or was cancelled, and green when every job passed or was legitimately skipped. Use THIS as the
   # required status check in branch protection: a skipped job counts as passing, so requiring the individual jobs alone would let a broken
   # `changes` job skip the tests and still merge.
+  # The native tracking module's pure-Kotlin tests (PingPolicy, the error contract, backoff, the accept/reject fixture shared with the TypeScript
+  # copy). Plain JVM, no Android SDK: apps/driver-mobile/modules/ocar-tracking/jvm-test compiles only the sources that import nothing from
+  # Android or Expo. Gradle is the wrapper pinned by checksum in that folder, not whatever the runner has.
+  test-native-tracking:
+    name: Test Native Tracking (Kotlin)
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: apps/driver-mobile/modules/ocar-tracking/jvm-test/**
+      - name: Kotlin unit tests
+        working-directory: apps/driver-mobile/modules/ocar-tracking/jvm-test
+        run: ./gradlew --no-daemon test
+
   ci-gate:
     name: CI passed
     if: ${{ always() }}
-    needs: [changes, security-scan, migration-check, lint, typecheck-api, test-api, typecheck-user, typecheck-driver, typecheck-admin, typecheck-mobile]
+    needs: [changes, security-scan, migration-check, lint, typecheck-api, test-api, typecheck-user, typecheck-driver, typecheck-admin, typecheck-mobile, test-native-tracking]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
