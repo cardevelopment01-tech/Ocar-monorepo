@@ -40,12 +40,22 @@ When a ride has stops, the driver should always know, at a glance and without le
 Layout, top to bottom: map (flex, shrinks), **stop row**, slide area (only while a slide is needed), existing control strip (unchanged).
 
 1. **Driving to a stop.** One row, about 60 dp: a count chip, `Stop 1 of 2` over the short address, and distance with time on the right. Hidden when no stop is pending. Distance comes from the navigation SDK's remaining-distance listener; fall back to straight-line distance from the driver's position.
-2. **Arrived, one-way (wait is billed).** The chip becomes a green tick (drawn in), the row reads `Reached Stop 1` with the running wait clock in the same warning-tint pill as `StopCard`, and the slide area folds open under it: `Slide to continue trip`. Guidance is paused (not closed), the map stays open. Like Uber's confirm-stop bar, it never ends the trip; the final destination keeps today's behaviour.
+2. **Arrived, one-way (wait is billed).** The chip becomes a green tick (drawn in), the row reads `Reached Stop 1` with the running wait clock in the same warning-tint pill as `StopCard`, and the slide area folds open under it: `Slide to continue trip`. Guidance is paused (not closed), the map stays open. Like Uber's confirm-stop bar, it never ends the trip; the final destination has its own state, described below.
 3. **Reached, other ride types (no wait).** The row shows the tick and `Reached Stop 1 · continuing` for about 2.5 s, then the next stop takes its place and guidance moves on by itself (today's behaviour, now with feedback).
 4. **Error.** The row turns amber-red: `Couldn't save this stop` with one `Retry`; the slide stays available. The stop stays pending server-side exactly as today.
 5. **Rider adds or skips a stop.** The count updates with one soft chip pulse and a light haptic. Nothing else moves.
 
 Manual fallback: if the SDK never fires arrival (GPS miss), tapping the row opens the same slides `StopCard` already has (`Slide when you arrive` / `Slide when stop reached`), so the driver is never stuck in guidance. "Can't reach this stop" stays in the overflow menu, unchanged.
+
+### Reaching the pickup or the drop (final destination of the guided leg)
+
+Today `onArrival` at the final destination calls `stopGuidance()` and `onClose()`: the map vanishes and the driver finds the next step underneath with nothing to say what happened. The dock handles it too, with the ride's own actions (no new server behaviour):
+
+- **Pickup** (ride status `accepted`): the row shows the green tick and `Reached the pickup`, with the slide `Slide: I've arrived`. The slide runs the same action as the stage sheet's arrived slide (`markArrivedAction`), which tells the rider the driver is here. Then the row says `Arrived · ask for the start code`, guidance closes after a short beat, and the start-code screen is in front.
+- **Drop** (`in_progress` or `returning`, no stop pending): `Reached the drop`, with the slide `Slide when you arrive at drop`, the same action as the stage sheet (`arrivedAtDropAction`, which also releases the rider's end code). Then `Arrived · ask for the end code`, guidance closes, and the end-code screen is in front.
+- The OTP keypad is deliberately not inside the dock: it is a large input and already has its own screen. The dock's job ends at the hand-off.
+- If the driver ignores the dock, nothing is lost: `Close guidance` still works and the stage sheet shows the same slide.
+- A repeated arrival event (GPS jitter) is ignored by the same `resolvingStop` guard.
 
 ### Map and layout
 
@@ -66,7 +76,7 @@ Manual fallback: if the SDK never fires arrival (GPS miss), tapping the row open
 - One-way arrival no longer calls `onClose()`. It stamps arrival (`markStopArrived`, as today), calls `stopGuidance()` to pause, and shows state 2. `Slide to continue` calls `markStopStatus(..., 'reached')`, then `continueToNextDestination()` and `startGuidance()`; only then does the row advance.
 - The idempotency guard (`resolvingStop`) stays and covers the new path, so a re-fired arrival while the slide is open does nothing.
 - The ride screen's `onStopResolved` refetch still runs after each confirmed step.
-- Final destination arrival is unchanged.
+- Final destination arrival no longer closes the map immediately: it shows the dock slide above, runs the ride's existing arrived action, and only then closes.
 
 ## What is left to the builder
 
