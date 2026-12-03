@@ -26,6 +26,7 @@ import { RideRequestOverlay } from '@/features/ride-requests/RideRequestOverlay'
 import { ConnectionBanner } from '@/features/connection/ConnectionBanner'
 import { useSessionSyncListener } from '@/features/go-online/useSessionSyncListener'
 import { useSessionResync } from '@/features/go-online/useSessionResync'
+import { useTrackingWatchdog } from '@/features/tracking-health/useTrackingWatchdog'
 import { useKeepRunningPrompt } from '@/features/keep-running/useKeepRunningPrompt'
 import { usePushNotificationRouting } from '@/features/notifications/usePushNotificationRouting'
 import { usePushRegistration } from '@/features/notifications/usePushSetup'
@@ -67,6 +68,7 @@ function RootLayout() {
   useWarmSpeech()
   useSessionSyncListener()
   useSessionResync()
+  useTrackingWatchdog()
   useKeepRunningPrompt()
   useEffect(() => { wirePinger() }, [])
   usePushNotificationRouting()
