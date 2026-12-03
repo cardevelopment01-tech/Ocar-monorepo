@@ -120,6 +120,8 @@ export async function acceptPing(driverId: bigint, sessionId: bigint, rawBody: u
     } catch (err) {
       const e = err as { appCode?: string; httpStatus?: number }
       if (e.appCode === 'SESSION_ENDED') throw new PingError(409, 'SESSION_ENDED', 'The online session has ended')
+      // The token names a session that is not this driver's (a new session was issued): a stale token, not a ban. A 403 would stop the pinger as BANNED.
+      if (e.appCode === 'SESSION_MISMATCH') throw new PingError(401, 'AUTH_TOKEN_INVALID', 'This ping token does not match the current session')
       if (e.httpStatus === 422) throw new PingError(422, 'VALIDATION_ERROR', 'Ping coordinates are not valid')
       throw err
     }

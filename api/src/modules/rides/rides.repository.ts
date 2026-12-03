@@ -129,7 +129,7 @@ export async function upsertDriverLocation(data: {
   speed?: number
   recordedAt: string
   isAvailable: boolean
-}): Promise<{ owned: boolean; ended: boolean; categoryId: number | null; sessionStatus: string | null }> {
+}): Promise<{ owned: boolean; ended: boolean; categoryId: number | null; sessionStatus: string | null; applied: boolean }> {
   // The session id comes from the client, so it is only honoured when that session really belongs to this
   // driver: the INSERT reads from driver_sessions filtered by (id, driver_id). Without that, a driver could point
   // their location snapshot at ANOTHER driver's session (category, wallet join) and be matched as them.
@@ -137,7 +137,7 @@ export async function upsertDriverLocation(data: {
   // ended=true when it is theirs but the server already ended it (e.g. the stale-heartbeat sweep). Nothing is
   // written for an ended session: it would only repoint the driver's snapshot at a dead session, which hides
   // them from matching if they have since gone online again.
-  const res = await pool.query<{ owned: string; ended: boolean; category_id: number | null; session_status: string | null }>(
+  const res = await pool.query<{ owned: string; ended: boolean; category_id: number | null; session_status: string | null; applied: boolean }>(
     `WITH mine AS (
        SELECT id, status::text AS status, category_id FROM driver_sessions WHERE id = $2 AND driver_id = $1
      ), upsert AS (
@@ -163,7 +163,9 @@ export async function upsertDriverLocation(data: {
      SELECT (SELECT count(*) FROM mine)::text AS owned,
             COALESCE((SELECT bool_or(status = 'offline') FROM mine), false) AS ended,
             (SELECT category_id::int FROM mine) AS category_id,
-            (SELECT status FROM mine) AS session_status`,
+            (SELECT status FROM mine) AS session_status,
+            -- false when the ping was older than the stored position (out of order or replayed): owned, but nothing was written
+            (SELECT count(*) FROM upsert) > 0 AS applied`,
     [
       data.driverId, data.sessionId,
       data.lat, data.lng,
@@ -179,6 +181,7 @@ export async function upsertDriverLocation(data: {
     ended: row?.ended === true,
     categoryId: row?.category_id ?? null,
     sessionStatus: row?.session_status ?? null,
+    applied: row?.applied === true,
   }
 }
 

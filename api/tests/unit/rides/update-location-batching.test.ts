@@ -71,6 +71,19 @@ describe('updateLocation', () => {
     expect(snapTrailToRoads).not.toHaveBeenCalled()
   })
 
+  it('a live-only position that the store ignored as stale is not broadcast (the map must not jump backwards)', async () => {
+    vi.mocked(repo.upsertDriverLocation).mockResolvedValue({ owned: true, ended: false, applied: false })
+    await updateLocation(DRIVER, ping(), { liveOnly: true })
+    expect(socketEvents.sendAdminDriverUpdate).not.toHaveBeenCalled()
+    expect(socketEvents.sendDriverLocation).not.toHaveBeenCalled()
+  })
+
+  it('a stale position from the app\'s own tracking keeps its existing behaviour (still broadcast)', async () => {
+    vi.mocked(repo.upsertDriverLocation).mockResolvedValue({ owned: true, ended: false, applied: false })
+    await updateLocation(DRIVER, ping())
+    expect(socketEvents.sendDriverLocation).toHaveBeenCalledTimes(1)
+  })
+
   it('replaces an absurd device clock with server time (it is the partition key)', async () => {
     await updateLocation(DRIVER, ping({ recordedAt: '1970-01-01T00:00:00Z' }))
     const used = vi.mocked(repo.upsertDriverLocation).mock.calls[0]![0].recordedAt

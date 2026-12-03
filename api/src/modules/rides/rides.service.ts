@@ -567,6 +567,9 @@ export async function updateLocation(driverId: bigint, data: {
     notifySessionEnded(driverId)
     throw httpError(409, 'Your online session has ended. Go online again to receive requests.', 'SESSION_ENDED')
   }
+  // A native (live-only) ping runs alongside the app's own tracking, so one can arrive late or replayed after a newer position was stored.
+  // The store ignores it, and it must not be broadcast either, or the rider's and the admin's map would jump backwards.
+  if (opts.liveOnly && upserted.applied === false) return
   if (now - (lastAdminBroadcastAt.get(driverKey) ?? 0) >= ADMIN_BROADCAST_MIN_INTERVAL_MS) {
     lastAdminBroadcastAt.set(driverKey, now)
     if (lastAdminBroadcastAt.size > 10_000) {

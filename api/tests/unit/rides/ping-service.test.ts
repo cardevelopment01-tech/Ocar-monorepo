@@ -98,6 +98,10 @@ describe('acceptPing', () => {
     expect(await code(acceptPing(42n, 900n, { kind: 'location' }, 'native'))).toBe('422 VALIDATION_ERROR')
     expect(await code(acceptPing(42n, 900n, { kind: 'location', lat: 999, lng: 1 }, 'native'))).toBe('422 VALIDATION_ERROR')
   })
+  it('401 AUTH_TOKEN_INVALID (not 403 BANNED) when the position path says the session is not the driver\'s', async () => {
+    m.updateLocation.mockRejectedValue(Object.assign(new Error('x'), { appCode: 'SESSION_MISMATCH', httpStatus: 403 }))
+    expect(await code(acceptPing(42n, 900n, { kind: 'location', lat: 1, lng: 1 }, 'native'))).toBe('401 AUTH_TOKEN_INVALID')
+  })
   it('409 SESSION_ENDED from a heartbeat or from the position path', async () => {
     m.heartbeat.mockResolvedValue('ended')
     expect(await code(acceptPing(42n, 900n, { kind: 'heartbeat' }, 'native'))).toBe('409 SESSION_ENDED')
