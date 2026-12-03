@@ -56,7 +56,8 @@
     "patchedDependencies": {
       "expo-audio@58.0.12": "patches/expo-audio@58.0.12.patch",
       "expo-speech@58.0.4": "patches/expo-speech@58.0.4.patch",
-      "react-native-maps@1.29.11": "patches/react-native-maps@1.29.11.patch"
+      "react-native-maps@1.29.11": "patches/react-native-maps@1.29.11.patch",
+      "payu-non-seam-less-react@4.2.9": "patches/payu-non-seam-less-react@4.2.9.patch"
     }
   }
 }

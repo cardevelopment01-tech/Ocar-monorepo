@@ -1,0 +1,24 @@
+diff --git a/android/build.gradle b/android/build.gradle
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -52,6 +52,10 @@
+ 
+ android {
+     namespace "com.payubiz"
++    // Ocar patch (AGP 9): library BuildConfig is off by default, and defaultConfig below declares a buildConfigField.
++    buildFeatures {
++        buildConfig true
++    }
+     compileSdkVersion safeExtGet('compileSdkVersion', DEFAULT_COMPILE_SDK_VERSION)
+     buildToolsVersion safeExtGet('buildToolsVersion', DEFAULT_BUILD_TOOLS_VERSION)
+     defaultConfig {
+@@ -61,7 +65,8 @@
+         versionName getVersionFromPackageJson()
+         buildConfigField "String", "VERSION_NAME", "\"$versionName\""
+     }
+-    lintOptions {
++    // Ocar patch (AGP 9): the old lintOptions DSL was removed; lint { } is its replacement.
++    lint {
+         abortOnError false
+     }
+ }
