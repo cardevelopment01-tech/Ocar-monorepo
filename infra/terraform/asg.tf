@@ -122,6 +122,9 @@ resource "aws_autoscaling_policy" "request_count_tracking" {
   name                   = local.legacy_names && each.key == "blue" ? "${var.project_name}-${var.environment}-request-tracking" : "${var.project_name}-${var.environment}-request-tracking-${each.key}"
   autoscaling_group_name = aws_autoscaling_group.api[each.key].name
   policy_type            = "TargetTrackingScaling"
+  # A new instance's own boot work (Docker, the image pull, the sidecars) is not load: leave it out of the CPU average until it has settled.
+  # The default is 300 s, shorter than a boot, so a busy boot read as demand and each new instance asked for another.
+  estimated_instance_warmup = 600
 
   depends_on = [aws_lb_listener.https]
 
