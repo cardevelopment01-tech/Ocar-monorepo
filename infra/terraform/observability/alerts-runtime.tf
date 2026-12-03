@@ -103,6 +103,13 @@ locals {
       severity  = "warning"
       summary   = "More than 200 jobs waiting in the dispatch, payments, notifications or push queue for 5m: workers are not keeping up"
     }
+    "Drivers silent on a trip" = {
+      expr      = "max(drivers_on_trip_silent{__ENV__})"
+      threshold = 4
+      for       = "10m"
+      severity  = "warning"
+      summary   = "5 or more drivers on a trip have sent no location for over 3 minutes, for 10m: look for a common cause (a new app build, an Android update, a network outage). One driver is paged separately by the admin 'Driver location lost' alert."
+    }
   }
 }
 
