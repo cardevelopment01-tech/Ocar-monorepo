@@ -1,6 +1,6 @@
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import Animated, { FadeInDown } from 'react-native-reanimated'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import * as Device from 'expo-device'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Feather } from '@expo/vector-icons'
@@ -16,6 +16,8 @@ export default function KeepRunningScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const guide = keepRunningGuide(Device.brand)
+  // Set when the app saw the battery switch go from on to off (useKeepRunningPrompt): say why the guide came up.
+  const { reason } = useLocalSearchParams<{ reason?: string }>()
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile'))
   const openBattery = () => { Linking.sendIntent('android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS').catch(() => { void Linking.openSettings() }) }
@@ -28,7 +30,11 @@ export default function KeepRunningScreen() {
             <Feather name="arrow-left" size={20} color={colors.ink900} />
           </Pressable>
           <Text style={styles.title} accessibilityRole="header">Keep Ocar running</Text>
-          <Text style={styles.subtitle}>Phones can put Ocar to sleep. Ride requests then miss you.</Text>
+          <Text style={styles.subtitle}>
+            {reason === 'battery'
+              ? 'The battery setting for Ocar was switched off, so your phone may put Ocar to sleep. Turn it back on.'
+              : 'Phones can put Ocar to sleep. Ride requests then miss you.'}
+          </Text>
         </View>
 
         <Animated.View entering={FadeInDown.duration(340)} style={styles.heroWrap}>

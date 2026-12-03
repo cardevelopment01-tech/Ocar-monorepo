@@ -1,6 +1,8 @@
 import { client as redis } from '@/db/redis'
 import { driverSilentAlertKey } from '@/constants/redis-keys'
+import { Gauge } from 'prom-client'
 import { logger } from '@/lib/logger'
+import { register } from '@/observability/registry'
 import { notifyAllAdmins, notifyOwner } from '@/modules/notifications/notifications.service'
 import * as repo from './rides.repository'
 
@@ -11,6 +13,28 @@ const log = logger.child({ module: 'silent-drivers' })
 export const SILENT_ALERT_SECONDS = 180
 // Only cleanup: an episode is identified by its last fix, so the key never needs to expire for correctness.
 const KEY_TTL_SECONDS = 12 * 60 * 60
+
+// How many drivers on a trip have sent no location fix for SILENT_ALERT_SECONDS, counted on each metrics scrape. One query per 30 s per server
+// however often it is scraped. Every server reads the same database, so the Grafana rule ("Drivers silent on a trip", alerts-runtime.tf) uses max().
+// A heartbeat does not count as a fix, so the native pinger cannot hide a driver here. On a failed count it reads 0 and logs a warning, never a stale number.
+const SILENT_COUNT_CACHE_MS = 30_000
+let silentCount: { at: number; n: number } | null = null
+new Gauge({
+  name: 'drivers_on_trip_silent',
+  help: 'On-trip drivers with no location fix for 3 minutes',
+  registers: [register],
+  async collect() {
+    try {
+      if (!silentCount || Date.now() - silentCount.at >= SILENT_COUNT_CACHE_MS) {
+        silentCount = { at: Date.now(), n: (await repo.findSilentOnTripDrivers(SILENT_ALERT_SECONDS)).length }
+      }
+      this.set(silentCount.n)
+    } catch (err) {
+      this.reset()
+      log.warn({ err }, 'failed to count silent on-trip drivers for metrics')
+    }
+  },
+})
 
 export async function alertSilentDrivers(): Promise<void> {
   for (const d of await repo.findSilentOnTripDrivers(SILENT_ALERT_SECONDS)) {
@@ -30,8 +54,8 @@ export async function alertSilentDrivers(): Promise<void> {
           ownerType: 'driver',
           ownerId: BigInt(d.driver_id),
           type: 'location_paused',
-          title: 'Your location stopped sharing',
-          body: 'Open Ocar Driver so your trip keeps tracking.',
+          title: "Your rider can't see your car",
+          body: 'Tap to open Ocar so your rider can see your car again.',
           rideId: BigInt(d.ride_id),
         })
       } catch (err) {

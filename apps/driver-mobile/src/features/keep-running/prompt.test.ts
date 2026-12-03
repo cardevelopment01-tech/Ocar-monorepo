@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PROMPT_AGAIN_AFTER_MS, parsePromptState, shouldShowKeepRunning } from './prompt'
+import { PROMPT_AGAIN_AFTER_MS, lostBatteryExemption, parsePromptState, shouldShowKeepRunning } from './prompt'
 
 const DAY = 24 * 60 * 60 * 1000
 const last = { at: 1_000_000_000_000, appVersion: '1.6.0', androidBuild: 'TP1A.220624.014' }
@@ -26,5 +26,22 @@ describe('parsePromptState', () => {
     for (const raw of [null, '', 'not json', '{}', '{"at":"x","appVersion":"1","androidBuild":"b"}', '[1,2]', 'null']) {
       expect(parsePromptState(raw)).toBeNull()
     }
+  })
+})
+
+describe('battery exemption flip', () => {
+  const exemptLast = { ...last, exempt: true }
+  it('shows the guide again when the exemption was on and is now off, even the next day', () => {
+    expect(shouldShowKeepRunning(exemptLast, { ...same, exempt: false })).toBe(true)
+    expect(lostBatteryExemption(exemptLast, { ...same, exempt: false })).toBe(true)
+  })
+  it('does not nag when it is still on, or was never on, or is unknown', () => {
+    expect(lostBatteryExemption(exemptLast, { ...same, exempt: true })).toBe(false)
+    expect(lostBatteryExemption({ ...last, exempt: false }, { ...same, exempt: false })).toBe(false)
+    expect(lostBatteryExemption(exemptLast, { ...same, exempt: null })).toBe(false)
+    expect(lostBatteryExemption(last, { ...same, exempt: false })).toBe(false)
+  })
+  it('keeps the saved exemption through a save and load', () => {
+    expect(parsePromptState(JSON.stringify(exemptLast))).toEqual(exemptLast)
   })
 })

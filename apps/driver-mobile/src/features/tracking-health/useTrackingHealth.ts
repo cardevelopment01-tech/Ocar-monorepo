@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import * as Location from 'expo-location'
-import { isCurrentlyTracking } from '@/services/location/backgroundTask'
+import { getLastStartError, isCurrentlyTracking } from '@/services/location/backgroundTask'
 import { useDriverPositionStore } from '@/services/location/driverPositionStore'
 import { assessTracking, NEEDS_CONFIRMATION, type TrackingIssue } from './trackingHealth'
 import { probeGps, reportHealthEvent } from '../diagnostics/diagnostics'
@@ -108,5 +108,5 @@ export function useTrackingHealth(isOnline: boolean, startFailed: boolean): Trac
 /** The GPS test only runs for the two "quiet" causes, where it tells us whether the phone could give a fix at all. */
 async function reportConfirmedIssue(issue: TrackingIssue, sinceOnlineMs: number, fixAgeMs: number | null): Promise<void> {
   const probe = issue === 'no_signal' || issue === 'not_running' ? await probeGps() : null
-  await reportHealthEvent('tracking_issue', trackingIssueData(issue, sinceOnlineMs, fixAgeMs, probe), { key: `tracking_issue:${issue}`, minGapMs: 10 * 60_000 })
+  await reportHealthEvent('tracking_issue', trackingIssueData(issue, sinceOnlineMs, fixAgeMs, probe, issue === 'not_running' ? getLastStartError() : null), { key: `tracking_issue:${issue}`, minGapMs: 10 * 60_000 })
 }

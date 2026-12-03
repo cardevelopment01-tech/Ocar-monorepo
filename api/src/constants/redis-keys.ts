@@ -111,3 +111,6 @@ export const adminPrincipalKey = (id: string | bigint): string => `auth:admin:${
 // One push per ride + recipient + event, so a retried status transition never double-notifies.
 export const rideEventPushKey = (rideId: string, event: string, ownerId: string): string =>
   `ride:${rideId}:event-push:${event}:${ownerId}`
+
+/** How many driver health reports were processed for one driver this hour (limit in device-health.service.ts). Cleanup only; expires. */
+export const driverDeviceHealthReportsKey = (driverId: string): string => `driver:devhealth:reports:${driverId}`

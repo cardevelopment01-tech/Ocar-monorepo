@@ -47,13 +47,14 @@ sealed class Ping {
 
 /**
  * Decides what a new fix or a timer tick turns into. Pure: the caller passes the clock and the state it keeps.
- * During a ride only heartbeats go out (the ride trail stays on the JS path), and a rough fix is never sent.
+ * An accurate fix goes out as a location, during a ride too: the server shows it live and keeps it out of the trail, which stays on the JS
+ * path, so a ride whose JS tracking has gone quiet still moves on the rider's map. A rough fix goes out as a location only when idle and
+ * nothing has been sent for 2 minutes; during a ride it is a heartbeat.
  */
 object PingPolicy {
   fun onFix(fix: Fix, nowMs: Long, lastLiveSentAtMs: Long, rideActive: Boolean): Ping? {
-    if (rideActive) return Ping.Heartbeat
     val since = if (lastLiveSentAtMs <= 0L) Long.MAX_VALUE else nowMs - lastLiveSentAtMs
-    return if (Acceptance.shouldSendLive(fix.accuracyM, since, false)) Ping.Location(fix) else Ping.Heartbeat
+    return if (Acceptance.shouldSendLive(fix.accuracyM, since, rideActive)) Ping.Location(fix) else Ping.Heartbeat
   }
 
   /** The 20 s timer: a heartbeat only when no fix has arrived for 45 s (a fix already sent a ping). */

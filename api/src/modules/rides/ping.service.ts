@@ -93,8 +93,10 @@ const pingBodySchema = z.object({
 })
 
 /**
- * Accepts one ping. A location while the driver has a ride in progress is treated as a heartbeat only: the ride trail
- * and live tracking stay on the existing JS path. A stale location is ignored by the position store itself.
+ * Accepts one ping. A location goes through the normal position path, but marked live-only: during a ride it updates the
+ * driver's live position (rider map, admin map, silent-driver clock) and nothing else. The ride trail and the fare
+ * breadcrumbs stay on the app's own path, so a stretch of road is never recorded twice. A stale location is ignored by
+ * the position store itself.
  */
 export async function acceptPing(driverId: bigint, sessionId: bigint, rawBody: unknown, writer: 'native'): Promise<void> {
   const parsed = pingBodySchema.safeParse(rawBody)
@@ -103,7 +105,7 @@ export async function acceptPing(driverId: bigint, sessionId: bigint, rawBody: u
   const wantsLocation = b.kind === 'location'
   if (wantsLocation && (b.lat === undefined || b.lng === undefined)) throw new PingError(422, 'VALIDATION_ERROR', 'A location ping needs lat and lng')
 
-  const asHeartbeat = !wantsLocation || await service.driverHasActiveRide(driverId)
+  const asHeartbeat = !wantsLocation
   if (asHeartbeat) {
     const r = await service.driverHeartbeat(driverId, sessionId)
     if (r === 'ended') throw new PingError(409, 'SESSION_ENDED', 'The online session has ended')
@@ -114,10 +116,12 @@ export async function acceptPing(driverId: bigint, sessionId: bigint, rawBody: u
     if (b.heading !== undefined) loc.heading = b.heading
     if (b.speed !== undefined) loc.speed = b.speed
     try {
-      await service.updateLocation(driverId, loc)
+      await service.updateLocation(driverId, loc, { liveOnly: true })
     } catch (err) {
       const e = err as { appCode?: string; httpStatus?: number }
       if (e.appCode === 'SESSION_ENDED') throw new PingError(409, 'SESSION_ENDED', 'The online session has ended')
+      // The token names a session that is not this driver's (a new session was issued): a stale token, not a ban. A 403 would stop the pinger as BANNED.
+      if (e.appCode === 'SESSION_MISMATCH') throw new PingError(401, 'AUTH_TOKEN_INVALID', 'This ping token does not match the current session')
       if (e.httpStatus === 422) throw new PingError(422, 'VALIDATION_ERROR', 'Ping coordinates are not valid')
       throw err
     }

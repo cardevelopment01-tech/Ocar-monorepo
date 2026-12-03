@@ -11,6 +11,8 @@ export type RideDetailExtra = RideDetail & {
   cashCollectedAmount: string | null
   driverCurrentLat: number | null
   driverCurrentLng: number | null
+  // Seconds since that snapshot was recorded (server clock); null when unknown.
+  driverLocationAgeS?: number | null
   userRatingGiven: number | null
   // The booked vehicle category. The API sends bigint columns as strings, so it may arrive as a numeric string.
   categoryId?: number | string | null

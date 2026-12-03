@@ -522,7 +522,7 @@ export async function updateLocation(driverId: bigint, data: {
   heading?: number
   speed?: number
   recordedAt: string
-}) {
+}, opts: { liveOnly?: boolean } = {}) {
   const inRange = (v: unknown, min: number, max: number): v is number =>
     typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
   if (!inRange(data.lat, -90, 90) || !inRange(data.lng, -180, 180)) {
@@ -567,6 +567,9 @@ export async function updateLocation(driverId: bigint, data: {
     notifySessionEnded(driverId)
     throw httpError(409, 'Your online session has ended. Go online again to receive requests.', 'SESSION_ENDED')
   }
+  // A native (live-only) ping runs alongside the app's own tracking, so one can arrive late or replayed after a newer position was stored.
+  // The store ignores it, and it must not be broadcast either, or the rider's and the admin's map would jump backwards.
+  if (opts.liveOnly && upserted.applied === false) return
   if (now - (lastAdminBroadcastAt.get(driverKey) ?? 0) >= ADMIN_BROADCAST_MIN_INTERVAL_MS) {
     lastAdminBroadcastAt.set(driverKey, now)
     if (lastAdminBroadcastAt.size > 10_000) {
@@ -616,6 +619,9 @@ export async function updateLocation(driverId: bigint, data: {
     heading:    heading ?? 0,
     speed_kmph: speed ?? 0,
   })
+  // A position from the native pinger, not the app's own tracking: shown live (rider map, admin map, silent-driver clock) but kept out of the
+  // trail, the fare breadcrumbs and the ETA sampling, so the same stretch of road is never recorded twice.
+  if (opts.liveOnly) return
   // Shadow ETA (phase B): off unless eta_shadow_enabled, samples at most every 30 s per ride, never throws or delays the ping.
   void recordShadowPing(rideId, current.lat, current.lng)
 

@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express'
 import * as service from './drivers.service'
 import { logger } from '@/lib/logger'
+import { recordDeviceHealth } from './device-health.service'
+import type { DiagnosticsReport } from './device-health'
 
 export async function getMe(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -23,9 +25,10 @@ export async function updateMe(req: Request, res: Response, next: NextFunction):
 
 /**
  * What the driver app reports about why it went quiet. One log line per exit (`driver process exits`: importance <= 125 means Android ended the
- * app while it was visible or running its location service) and one per event (`driver health event`), all queryable in Athena. Nothing is stored.
+ * app while it was visible or running its location service) and one per event (`driver health event`), all queryable in Athena. The latest value
+ * of each field is also kept in one row per driver (driver_device_health) for the admin driver page; the log stays the history.
  */
-export function reportDiagnostics(req: Request, res: Response): void {
+export async function reportDiagnostics(req: Request, res: Response): Promise<void> {
   // The validator checks the body but does not apply schema defaults, so a missing list is read as empty here.
   const body = req.body as { device: object; exits?: object[]; events?: object[] }
   const { device } = body
@@ -34,6 +37,7 @@ export function reportDiagnostics(req: Request, res: Response): void {
   const driverId = req.driver!.id.toString()
   if (exits.length) logger.info({ driverId, device, exits }, 'driver process exits')
   for (const event of events) logger.info({ driverId, device, event }, 'driver health event')
+  await recordDeviceHealth(req.driver!.id, body as unknown as DiagnosticsReport) // never throws
   res.status(204).end()
 }
 

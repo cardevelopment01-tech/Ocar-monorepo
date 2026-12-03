@@ -100,6 +100,7 @@ export interface Ride {
   assigned_category_name: string | null
   driver_current_lat: number | null
   driver_current_lng: number | null
+  driver_location_age_s: number | null
   payment_status: string | null
   resolved_by?: 'admin' | 'timeout' | null
   /** 'city' for a city ride (migration 137); standard for every other ride. */
@@ -124,7 +125,7 @@ export type RideCore = Omit<Ride,
   | 'total_estimated'
   | 'vehicle_number_plate' | 'vehicle_color' | 'vehicle_name' | 'vehicle_model' | 'vehicle_brand'
   | 'booked_category_name' | 'assigned_category_name'
-  | 'driver_current_lat' | 'driver_current_lng'
+  | 'driver_current_lat' | 'driver_current_lng' | 'driver_location_age_s'
   | 'payment_status' | 'resolved_by' | 'cancellation_actor' | 'cancellation_fee' | 'cancellation_fee_waived' | 'cash_due' | 'discount_amount'
 >
 

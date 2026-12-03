@@ -14,6 +14,9 @@ describe('keepRunningGuide', () => {
       expect(g.steps.join(' ')).toContain('Autostart')
     }
   })
+  it('adds the Autostart step for vivo and iQOO phones too (DontKillMyApp lists it for vivo)', () => {
+    for (const brand of ['vivo', 'iQOO']) expect(keepRunningGuide(brand).steps.join(' ')).toContain('Autostart')
+  })
   it('knows Oppo, Vivo, Samsung and Huawei families', () => {
     expect(keepRunningGuide('realme').title).toContain('Oppo')
     expect(keepRunningGuide('iQOO').title).toContain('Vivo')
