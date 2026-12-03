@@ -11,8 +11,13 @@ import { estimateSpeechMs, segmentAt, segmentAtTime, type Segment, type SegmentK
 
 /** The ring is heard on its own this long before the voice is asked to speak. One ring of the client's tone is 1.0 s. */
 export const RING_BEFORE_SPEECH_MS = 1000
-/** No word within this long of asking: the engine is not going to speak in time, so keep the ring and drop the voice. */
-export const NO_START_GIVE_UP_MS = 2000
+/**
+ * No word within this long of asking: the engine is not going to speak in time, so keep the ring and drop the voice. The ring plays the whole
+ * time it waits (it only pauses when the voice starts), so waiting costs nothing. It is long because a speech engine that has been idle is
+ * unloaded: measured on a realme phone, a warm Google engine took 1.8 s to its first word and a cold one takes longer, so 2 s dropped the
+ * voice on the first request after a quiet spell.
+ */
+export const NO_START_GIVE_UP_MS = 5000
 /** The longest the voice may talk once it has started. The accept window is 20 s and the ring must come back with time to decide. */
 export const MAX_SPEECH_MS = 10_000
 /** No word positions this long after the voice starts: follow the clock instead (see segmentAtTime). */

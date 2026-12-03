@@ -84,6 +84,16 @@ describe('runAnnouncement', () => {
     expect(t.announcement.reset).toHaveBeenCalled()
   })
 
+  it('a slow (cold) engine that starts just inside the wait still speaks, and only then pauses the ring', () => {
+    const t = setup()
+    vi.advanceTimersByTime(RING_BEFORE_SPEECH_MS + NO_START_GIVE_UP_MS - 1)
+    expect(t.speech.stop).not.toHaveBeenCalled()
+    expect(t.ring.pause).not.toHaveBeenCalled() // the ring keeps playing while the engine wakes up
+    t.options().onStart()
+    expect(t.ring.pause).toHaveBeenCalledTimes(1)
+    expect(t.speech.stop).not.toHaveBeenCalled()
+  })
+
   it('a voice that runs too long is stopped and the ring comes back, not left to talk over it', () => {
     const t = setup()
     vi.advanceTimersByTime(RING_BEFORE_SPEECH_MS)
