@@ -24,10 +24,11 @@ function lastKnownSpeed(): { kmh: number | null; ageMs: number | null } {
   return { kmh: speedKmhFromMps(position.speed), ageMs: Date.now() - lastUpdatedAt }
 }
 
-// RN 0.88 types AppState.currentState as string | null | undefined; anything unknown reads as in front (the same default the old typing implied).
+// RN 0.88 types AppState.currentState as string | null | undefined. Only the known names pass through; anything else is 'unknown', which counts as
+// NOT in front (the policy shows the icon and raises the alert whenever the state is not 'active'), so a ride request is never silenced by a glitch.
 function currentAppState(): AppStateName {
   const s = AppState.currentState
-  return s === 'background' || s === 'inactive' || s === 'unknown' || s === 'extension' ? s : 'active'
+  return s === 'active' || s === 'background' || s === 'inactive' || s === 'extension' ? s : 'unknown'
 }
 
 function inputs(appState: AppStateName) {
