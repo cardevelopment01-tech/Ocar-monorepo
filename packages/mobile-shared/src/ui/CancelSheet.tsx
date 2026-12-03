@@ -68,7 +68,7 @@ export function CancelSheet({ visible, reasons, onClose, onConfirm }: CancelShee
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => !submitting && onClose()}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!submitting) onClose() }}>
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={() => !submitting && onClose()} />
         <View style={[styles.sheet, { paddingBottom: Math.max(spacing.lg, insets.bottom + spacing.sm) }]}>

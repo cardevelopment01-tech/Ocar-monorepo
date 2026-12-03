@@ -128,7 +128,7 @@ export function SOSButton({ enabled, onTrigger, emergencyPhoneNumber, anchor = '
         )}
       </View>
 
-      <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => !busy && setOpen(false)}>
+      <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { if (!busy) setOpen(false) }}>
         <View style={styles.backdrop}>
           <Pressable style={styles.scrim} onPress={() => !busy && setOpen(false)} accessibilityLabel="Close" />
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>

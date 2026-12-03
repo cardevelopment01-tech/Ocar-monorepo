@@ -146,7 +146,7 @@ export function RideHistoryList() {
             />
           )}
           ListEmptyComponent={
-            upcomingLoading ? null : upcomingError ? (
+            upcomingLoading ? undefined : upcomingError ? (
               <View style={styles.centerState}>
                 <ErrorState message={upcomingError} onRetry={refresh} />
               </View>
@@ -187,9 +187,9 @@ export function RideHistoryList() {
         contentContainerStyle={[styles.content, { paddingBottom: clearance }]}
         refreshControl={<RefreshControl refreshing={false} onRefresh={refresh} tintColor={colors.primary} />}
         renderItem={({ item }) => <RideHistoryRow item={item} onPress={openRide} />}
-        ListHeaderComponent={loading ? <View><RowSkeleton /><RowSkeleton /><RowSkeleton /></View> : null}
+        ListHeaderComponent={loading ? <View><RowSkeleton /><RowSkeleton /><RowSkeleton /></View> : undefined}
         ListEmptyComponent={
-          loading ? null : error ? (
+          loading ? undefined : error ? (
             <View style={styles.centerState}>
               <ErrorState message={error} onRetry={() => void fetchHistory(1)} />
             </View>
@@ -226,7 +226,7 @@ export function RideHistoryList() {
                 <Text style={styles.pagerBtnText}>Next</Text>
               </Pressable>
             </View>
-          ) : null
+          ) : undefined
         }
       />
     </View>

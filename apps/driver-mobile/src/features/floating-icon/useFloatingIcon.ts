@@ -24,6 +24,12 @@ function lastKnownSpeed(): { kmh: number | null; ageMs: number | null } {
   return { kmh: speedKmhFromMps(position.speed), ageMs: Date.now() - lastUpdatedAt }
 }
 
+// RN 0.88 types AppState.currentState as string | null | undefined; anything unknown reads as in front (the same default the old typing implied).
+function currentAppState(): AppStateName {
+  const s = AppState.currentState
+  return s === 'background' || s === 'inactive' || s === 'unknown' || s === 'extension' ? s : 'active'
+}
+
 function inputs(appState: AppStateName) {
   const prefs = useAlertPrefsStore.getState()
   const session = useDriverSessionStore.getState()
@@ -68,7 +74,7 @@ export function useFloatingIcon(): void {
       // The driver left Ocar with a request still open (it arrived while Ocar was in front): the icon should say so too.
       else if (useRideRequestStore.getState().pending) overlay.setAlert(true)
     }
-    sync(AppState.currentState)
+    sync(currentAppState())
     const sub = AppState.addEventListener('change', sync)
     // No hideIcon here on purpose. A swipe from Recents tears the screen down, and the icon must keep floating (the process and the
     // location service keep running, and the icon's own tap reopens Ocar). A dependency change re-runs sync above straight away,
@@ -98,11 +104,11 @@ export function useFloatingIcon(): void {
     if (!overlay.available) return
     let lastRideId: string | null = null
     return useRideRequestStore.subscribe((state) => {
-      const change = onPendingChange(lastRideId, state.pending?.rideId ?? null, AppState.currentState)
+      const change = onPendingChange(lastRideId, state.pending?.rideId ?? null, currentAppState())
       lastRideId = change.last
       if (change.clearAlert) overlay.setAlert(false) // answered, expired or taken: no request is waiting any more
       if (!change.notify) return
-      const appState = AppState.currentState
+      const appState = currentAppState()
       overlay.setAlert(true) // a pulsing red dot until the request is answered or the driver is back in Ocar
       const speed = lastKnownSpeed()
       const i = { ...inputs(appState), speedKmh: speed.kmh, speedAgeMs: speed.ageMs }

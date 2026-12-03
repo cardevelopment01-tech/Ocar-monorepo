@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Dimensions, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated'
@@ -143,7 +143,7 @@ export default function RideTrackingScreen() {
   const [sheetHeight, setSheetHeight] = useState(0)
   // Opening "Trip details" adds content below the fold of the sheet; scroll it into view or the tap looks like it did
   // nothing. Details start open, so skip the first run and only react to a later open.
-  const sheetScrollRef = useRef<ScrollView>(null)
+  const sheetScrollRef = useRef<ScrollViewInstance>(null)
   const detailsMounted = useRef(false)
   useEffect(() => {
     if (!detailsMounted.current) { detailsMounted.current = true; return }

@@ -9,8 +9,7 @@ import {
   Text,
   View,
   type ImageSourcePropType,
-  useWindowDimensions,
-} from 'react-native'
+  useWindowDimensions, type ScrollViewInstance } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LinearGradient } from 'expo-linear-gradient'
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated'
@@ -37,7 +36,7 @@ export type IntroCarouselProps = {
 export function IntroCarousel({ pages, onDone }: IntroCarouselProps) {
   const { width } = useWindowDimensions()
   const insets = useSafeAreaInsets()
-  const scrollRef = useRef<ScrollView>(null)
+  const scrollRef = useRef<ScrollViewInstance>(null)
   const [index, setIndex] = useState(0)
   const isLast = index === pages.length - 1
 

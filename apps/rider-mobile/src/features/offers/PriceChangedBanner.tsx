@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, Text, View } from 'react-native'
+import { AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, Text, View, type HostInstance } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import { font, h } from '@ocar/mobile-shared'
 
@@ -7,7 +7,7 @@ import { font, h } from '@ocar/mobile-shared'
 // announced assertively and given screen-reader focus. It is an inline banner, never a toast (a toast disappears before it
 // is read) and never auto-books: the rider taps Book again on the new price.
 export function PriceChangedBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
-  const ref = useRef<View>(null)
+  const ref = useRef<HostInstance>(null)
   useEffect(() => {
     const node = ref.current ? findNodeHandle(ref.current) : null
     if (node) AccessibilityInfo.setAccessibilityFocus(node)

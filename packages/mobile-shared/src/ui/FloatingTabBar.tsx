@@ -18,16 +18,16 @@ export const useNavBottom = () => {
 /** Bottom padding a scroll view needs to clear the pill (110 in the reference + any nav-bar inset). */
 export const useNavClearance = () => geo.scrollClearance + useNavBottom() - geo.navBottom
 
-// Structural subset of react-navigation's BottomTabBarProps, all this bar reads.
+// Structural subset of expo-router's BottomTabBarProps (SDK 58: an emitter plus navigateToTab, no navigation object), all this bar reads.
 type BarProps = {
   state: { index: number; routes: { key: string; name: string }[] }
-  navigation: {
+  emitter: {
     emit: (e: { type: 'tabPress'; target: string; canPreventDefault: true }) => { defaultPrevented: boolean }
-    navigate: (name: string) => void
   }
+  navigateToTab: (routeKey: string) => void
 }
 
-export function FloatingTabBar({ state, navigation, tabs }: BarProps & { tabs: TabDef[] }) {
+export function FloatingTabBar({ state, emitter, navigateToTab, tabs }: BarProps & { tabs: TabDef[] }) {
   const bottom = useNavBottom()
   const inset = useSafeAreaInsets().bottom
   const active = state.routes[state.index]?.name
@@ -54,8 +54,8 @@ export function FloatingTabBar({ state, navigation, tabs }: BarProps & { tabs: T
               label={t.label}
               onPress={() => {
                 if (!route) return
-                const e = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true })
-                if (!isActive && !e.defaultPrevented) navigation.navigate(route.name)
+                const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true })
+                if (!isActive && !e.defaultPrevented) navigateToTab(route.key)
               }}
             >
               {(p) => <Tab label={t.label} icon={t.icon} active={isActive} badge={t.badge} p={p} />}

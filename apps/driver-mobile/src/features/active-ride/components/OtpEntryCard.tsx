@@ -89,7 +89,7 @@ function OtpSheet({ visible, phase, riderName, error, onSubmit, onClose }: OtpEn
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => !busy && onClose()} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!busy) onClose() }} statusBarTranslucent navigationBarTranslucent>
       <View style={styles.backdrop}>
         <Pressable style={styles.scrim} onPress={() => !busy && onClose()} accessibilityLabel="Close" />
         <Animated.View style={[styles.sheet, sheetStyle, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
