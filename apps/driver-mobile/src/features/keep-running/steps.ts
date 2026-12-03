@@ -12,7 +12,7 @@ const COMMON = 'Open battery settings below, find Ocar, and choose "Unrestricted
 const BY_BRAND: Array<{ match: RegExp; title: string; extra: string[] }> = [
   { match: /xiaomi|redmi|poco/, title: 'Xiaomi / Redmi / Poco', extra: ['Open the Security app, then Permissions, then Autostart, and turn Ocar on', 'In Battery saver, set Ocar to "No restrictions"', LOCK_IN_RECENTS] },
   { match: /oppo|realme|oneplus/, title: 'Oppo / Realme / OnePlus', extra: ['In Battery, open Ocar and allow background activity', 'Allow auto launch for Ocar', LOCK_IN_RECENTS] },
-  { match: /vivo|iqoo/, title: 'Vivo / iQOO', extra: ['In Battery, open Background power consumption, find Ocar, and choose "Allow"', LOCK_IN_RECENTS] },
+  { match: /vivo|iqoo/, title: 'Vivo / iQOO', extra: ['Open Settings, then More settings, then Applications, then Autostart, and turn Ocar on', 'In Battery, open Background power consumption, find Ocar, and choose "Allow"', LOCK_IN_RECENTS] },
   { match: /samsung/, title: 'Samsung', extra: ['In Battery, open Background usage limits, then Never sleeping apps, and add Ocar'] },
   { match: /huawei|honor/, title: 'Huawei / Honor', extra: ['In Battery, open App launch, find Ocar, choose "Manage manually", and turn on all three switches'] },
 ]
