@@ -18,50 +18,54 @@ When a ride has stops, the driver should always know, at a glance and without le
 
 - No server, API or schema change. No change to what the stop endpoints do or to billing.
 - Not restyling Google's own turn banner (the black block). That is a separate investigation.
-- Not a new map, not custom turn-by-turn. A design that makes the driver look at the phone longer is a failure even if it looks good.
+- Not a new map, not custom turn-by-turn. A design that makes the driver look at the phone longer is a failure even if it looks good. Never cover anything on the screen.
 - Never let a stray touch start or end the metered wait (the existing `SlideToConfirm` rule stays).
 
 ## Constraints
 
-- Google's navigation view cannot host our views except one portrait-only secondary-header slot; layout control beyond that means taking over the whole screen. So the stop UI is a **React Native overlay above the map**, like the existing control strip and SOS button.
-- The overlay must not collide with Google's own UI: the turn banner on top (it is a black block only while there is no maneuver to show), and at the bottom Google's trip-progress bar (about 72 dp, e.g. "2 hr 28 min · 109 km") sitting directly above our control strip (`GUIDED_CONTROLS_HEIGHT`: Close guidance, sound, SOS). Google also draws a report-incident button and a compass at the right edge above that bar. Seen on the real screen (realme RMX3381, 2026-12-03 23:28).
+- Google's navigation view cannot host our views except one portrait-only secondary-header slot, and it draws its own UI inside the map: the turn banner on top, a trip-progress bar at the bottom (about 64-72 dp, e.g. "2 hr 28 min · 109 km"), a report-incident button and a compass at the right edge. Seen on the real screen (realme RMX3381, 2026-12-03 23:28).
+- **Nothing of ours may cover any of that.** A floating card over the map was tried first and rejected by the owner for overlapping the screen.
 - `exactOptionalPropertyTypes` and the repo's lint rules apply. Animation uses `react-native-reanimated` (already used by `TransientToast`).
 
 ## Approaches considered
 
-- **A. Keep the map open through the stop (chosen).** A bottom card above the control strip carries the stop state, the wait timer and the slide to continue. Continuous, nothing to re-find. Cost: the arrival handler no longer closes the map on a one-way stop, so it must pause and resume guidance itself.
-- **B. Keep today's close-and-hand-off.** Polish the transition only. Safer, but the map and the wait timer stay two separate screens and the driver re-opens guidance each stop. Rejected on the owner's choice (2026-12-03).
+- **A. Stop dock: the stop row is part of the bottom control area (chosen).** The ride screen already ends the map where the control strip (`GUIDED_CONTROLS_HEIGHT`: Close guidance, sound, SOS) begins. The dock is that strip plus a stop row above it; the map view is laid out in the space that is left. Nothing overlaps, Google's bars and buttons stay fully visible, and SOS never moves. Same idea Uber's engineers describe: the bottom panel registers the space it takes so the driver's pin and route are never hidden.
+- **B. Floating card over the map.** Rejected: it covers Google's trip bar and report button.
+- **C. Keep today's close-and-hand-off.** Rejected on the owner's choice: the map and the wait timer stay two separate screens.
 
 ## Design
 
-### The stop card (bottom, above Google's trip-progress bar)
+### The dock (below the map, above nothing)
 
-One component, three visual states, one container that morphs between them.
+Layout, top to bottom: map (flex, shrinks), **stop row**, slide area (only while a slide is needed), existing control strip (unchanged).
 
-1. **Collapsed (default while driving to a stop).** Placed above Google's trip-progress bar (control strip height plus about 72 dp plus a small gap, measured at runtime, not hard-coded) and kept narrow, leaving about 72 dp free at the right so Google's report button is never covered. A slim pill: `Stop 1 of 2 · <short address> · 3.2 km`. Distance comes from the navigation SDK's remaining-distance listener; if it is not available, fall back to straight-line distance from the driver's position. Hidden when no stop is pending (the final leg shows nothing extra).
-2. **Arrived, one-way (wait is billed).** On the SDK's arrival event the pill widens to full width and springs open into a card (covering the report button for the length of the stop is acceptable): headline `Reached Stop 1`, the wait pill `Waiting 0:42` (same warning tone and style as `StopCard`'s wait pill), and `SlideToConfirm` labelled `Slide to continue trip`. Guidance is paused (not closed) while it is open.
-3. **Reached, other ride types (no wait).** The pill briefly expands to `Reached Stop 1 · continuing to Stop 2`, holds about 2.5 s, then folds back to collapsed as guidance moves on by itself (today's behaviour, now with feedback).
-4. **Error.** Amber state: `Couldn't save this stop`, a single `Retry` button. The stop stays pending server-side exactly as today; Retry repeats the same call.
+1. **Driving to a stop.** One row, about 60 dp: a count chip, `Stop 1 of 2` over the short address, and distance with time on the right. Hidden when no stop is pending. Distance comes from the navigation SDK's remaining-distance listener; fall back to straight-line distance from the driver's position.
+2. **Arrived, one-way (wait is billed).** The chip becomes a green tick (drawn in), the row reads `Reached Stop 1` with the running wait clock in the same warning-tint pill as `StopCard`, and the slide area folds open under it: `Slide to continue trip`. Guidance is paused (not closed), the map stays open. Like Uber's confirm-stop bar, it never ends the trip; the final destination keeps today's behaviour.
+3. **Reached, other ride types (no wait).** The row shows the tick and `Reached Stop 1 · continuing` for about 2.5 s, then the next stop takes its place and guidance moves on by itself (today's behaviour, now with feedback).
+4. **Error.** The row turns amber-red: `Couldn't save this stop` with one `Retry`; the slide stays available. The stop stays pending server-side exactly as today.
+5. **Rider adds or skips a stop.** The count updates with one soft chip pulse and a light haptic. Nothing else moves.
 
-Manual fallback: if the SDK never fires arrival (GPS miss), the collapsed pill's chevron expands the card to `Slide when you arrive` (one-way) or `Slide when stop reached`, the same slides `StopCard` already uses. This is the in-map copy of the existing escape hatch, so the driver is never stuck in guidance. "Can't reach this stop" stays in the overflow menu, unchanged.
+Manual fallback: if the SDK never fires arrival (GPS miss), tapping the row opens the same slides `StopCard` already has (`Slide when you arrive` / `Slide when stop reached`), so the driver is never stuck in guidance. "Can't reach this stop" stays in the overflow menu, unchanged.
 
-Rider adds or skips a stop mid-trip: the count in the pill updates and the pill gives one soft scale pulse (the same moment `StopAddedBanner` covers outside guidance).
+### Map and layout
+
+- The map shrinks by the dock's height (about 60 dp driving, about 125 dp while a slide is open). The dock slides; the native map resizes in one step behind it, not a continuous animation (resizing a native map every frame is costly). Guidance is paused while stopped, so the step is not noticeable.
+- Google's own bars stay inside the map view, so they are never covered.
+- The dock height is measured with `onLayout`, never hard-coded.
 
 ### Motion and feel
 
-- One spring for expand and collapse (starting values: damping 22, stiffness 240, mass 0.9; tune on the phone). Collapse after the hold uses a short ease-out (220 ms, the `TransientToast` curve).
-- Opacity and transform only (no layout animation), so nothing jitters on a mid-range phone.
-- Wait digits do not shift each second (tabular figures or a fixed-width timer box).
-- Surface: the existing card surface with a light blur behind it (`expo-blur`, already a dependency) so the map reads through; shadow from `shadows` tokens; radius from `radii`.
-- Haptics: one soft tap when the card opens on arrival, one success tap when a stop is confirmed or the wait ends. `expo-haptics` is not installed; adding it is a new native dependency (SDK-aligned, tiny) and needs a native build, so it ships with the next build. If that is unwelcome, the fallback is React Native's `Vibration` with a 10 ms pulse.
-- Reduce-motion: no spring, a plain 120 ms fade. Screen readers announce `Reached Stop 1` and the wait state.
-- Voice: the existing sound toggle is untouched. No new spoken text in this change.
+- Exponential ease-out (`cubic-bezier(.22, 1, .36, 1)`), no overshoot; the Reanimated spring (damping 22, stiffness 240, mass 0.9 to start) is near critically damped. Opacity and transform for content; the slide area uses a height transition.
+- Wait digits do not shift each second (tabular figures).
+- Haptics: one soft tap on arrival, one success tap when a stop is confirmed or the wait ends. `expo-haptics` is not installed; adding it is a new native dependency (SDK-aligned, tiny) and ships with the next build. Fallback: React Native `Vibration` with a 10 ms pulse.
+- Reduce-motion: no spring, a plain fade. Screen readers announce `Reached Stop 1` and the wait state.
+- Voice: the existing sound toggle is untouched; no new spoken text.
 
 ### Behaviour changes in `GoogleGuidedMap`
 
-- One-way arrival no longer calls `onClose()`. It stamps arrival (`markStopArrived`, as today), calls `stopGuidance()` to pause, and shows state 2. `Slide to continue` calls `markStopStatus(..., 'reached')`, then `continueToNextDestination()` and `startGuidance()`; only then does the card fold.
-- The idempotency guard (`resolvingStop`) stays and covers the new path, so a re-fired arrival while the card is open does nothing.
-- The ride screen's `onStopResolved` refetch still runs after each confirmed step so the stage header and sheet are correct when the driver closes guidance.
+- One-way arrival no longer calls `onClose()`. It stamps arrival (`markStopArrived`, as today), calls `stopGuidance()` to pause, and shows state 2. `Slide to continue` calls `markStopStatus(..., 'reached')`, then `continueToNextDestination()` and `startGuidance()`; only then does the row advance.
+- The idempotency guard (`resolvingStop`) stays and covers the new path, so a re-fired arrival while the slide is open does nothing.
+- The ride screen's `onStopResolved` refetch still runs after each confirmed step.
 - Final destination arrival is unchanged.
 
 ## What is left to the builder
@@ -78,6 +82,5 @@ Rider adds or skips a stop mid-trip: the count in the pill updates and the pill 
 
 ## Calls I made (for the owner to check)
 
-- Bottom placement (above Google's trip-progress bar and our control strip) rather than top, to stay clear of Google's header and to keep it in thumb reach. Corrected 2026-12-03 after seeing the real screen: the first draft put the card directly above the control strip and would have overlapped Google's trip-progress bar and report button.
-- Collapsed-by-default so the map stays the hero.
+- A layout dock below the map, not an overlay. History: the first draft floated a card over the map (rejected by the owner for overlapping the screen), a second put it above the control strip and still covered Google's trip bar and report button.
 - Add `expo-haptics` (new native dependency), with `Vibration` as the fallback.
