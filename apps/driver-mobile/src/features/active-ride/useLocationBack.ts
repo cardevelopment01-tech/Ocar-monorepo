@@ -10,7 +10,7 @@ export function useLocationBack(active: boolean): number {
   useEffect(() => {
     if (!active) return
     return useDriverPositionStore.subscribe((s, prev) => {
-      if (s.lastUpdatedAt !== prev.lastUpdatedAt && shouldAnnounceBack(prev.lastUpdatedAt, s.lastUpdatedAt)) setKey((k) => k + 1)
+      if (s.lastUpdatedAt !== prev.lastUpdatedAt && shouldAnnounceBack(prev.lastUpdatedAt, s.lastUpdatedAt, prev.position?.speed)) setKey((k) => k + 1)
     })
   }, [active])
 
