@@ -90,6 +90,43 @@ export function distanceToPolylineMetres(point: [number, number], line: [number,
   return best
 }
 
+/** Total length of a polyline in metres. */
+export function routeLengthM(points: [number, number][]): number {
+  let m = 0
+  for (let i = 1; i < points.length; i++) m += haversineMetres(points[i - 1]!, points[i]!)
+  return m
+}
+
+/** Beyond this the vehicle is treated as off the drawn road (re-route; don't join it to the line). */
+export const ROUTE_ON_ROUTE_M = 150
+const TRIM_WINDOW_SEGMENTS = 40 // look only this far ahead of the last match, so a looping route can't snap to its far side
+
+/**
+ * The part of a route still ahead of the vehicle: starts at `pos`, drops what was driven. Never moves backwards
+ * (`fromIdx` = the segment matched last time), so GPS jitter cannot make the line grow back. `offRouteM` is the
+ * distance from the road; beyond ROUTE_ON_ROUTE_M the result starts at the next vertex instead of joining `pos`.
+ */
+export function trimRoute(
+  points: [number, number][], pos: [number, number], fromIdx = 0,
+): { points: [number, number][]; segIdx: number; offRouteM: number } {
+  if (points.length < 2) return { points, segIdx: 0, offRouteM: 0 }
+  const start = Math.min(Math.max(fromIdx, 0), points.length - 2)
+  const end = Math.min(points.length - 2, start + TRIM_WINDOW_SEGMENTS)
+  let best = start
+  let bestD = Infinity
+  const scan = (from: number, to: number) => {
+    for (let i = from; i <= to; i++) {
+      const d = distToSegmentM(pos, points[i]!, points[i + 1]!)
+      if (d < bestD) { bestD = d; best = i }
+    }
+  }
+  scan(start, end)
+  // Nothing close inside the window: the vehicle may have jumped far ahead (app was away, gap in fixes).
+  if (bestD > ROUTE_ON_ROUTE_M && end < points.length - 2) scan(end + 1, points.length - 2)
+  const ahead = points.slice(best + 1)
+  return { points: bestD <= ROUTE_ON_ROUTE_M ? [pos, ...ahead] : ahead, segIdx: best, offRouteM: bestD }
+}
+
 /** Iterative Douglas-Peucker: keeps the first/last point and every point more than `toleranceM` off the chord. */
 export function douglasPeucker(points: [number, number][], toleranceM: number): [number, number][] {
   if (points.length <= 2) return points

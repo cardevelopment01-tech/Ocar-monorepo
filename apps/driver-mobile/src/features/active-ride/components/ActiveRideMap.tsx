@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import MapView, { Polyline } from 'react-native-maps'
 import * as Location from 'expo-location'
-import { OCAR_MAP_PROPS, colors, distanceToPolylineMetres, simplifyPolyline, spacing, typography, Text } from '@ocar/mobile-shared'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { OCAR_MAP_PROPS, colors, distanceToPolylineMetres, fonts, haversineMetres, radii, ROUTE_ON_ROUTE_M, routeLengthM, simplifyPolyline, spacing, trimRoute, typography, Text } from '@ocar/mobile-shared'
 import CarMarker from '@/features/map/components/CarMarker'
 import { useVehicleKind } from '@/features/map/useVehicleKind'
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
 import LocationPin from '@/features/map/components/LocationPin'
 import { useDriverLivePosition } from '../useDriverLivePosition'
 import { fetchRouteLeg } from '../api'
+import { formatRemaining, scaledEtaMin } from '../remainingTrip'
 
 export type ActiveRideLeg = 'to-pickup' | 'to-destination'
 
@@ -58,6 +60,10 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
   const userPannedAt = useRef(0)
   const [routePoints, setRoutePoints] = useState<[number, number][]>([])
   const routePointsRef = useRef<[number, number][]>([])
+  // Fetched ETA and length of the whole route; the remaining part is worked out locally from the trimmed line.
+  const [legMeta, setLegMeta] = useState<{ etaMin: number; totalM: number } | null>(null)
+  const trimMemo = useRef<{ raw: [number, number][] | null; idx: number }>({ raw: null, idx: 0 })
+  const insets = useSafeAreaInsets()
   const routeFetchSeq = useRef(0)
   const lastRouteFetch = useRef<{ leg: ActiveRideLeg; stopsKey: string; at: number; ok: boolean } | null>(null)
   const stopsKey = stops.map(([lat, lng]) => `${lat},${lng}`).join('|')
@@ -113,6 +119,7 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
 
     const seq = ++routeFetchSeq.current
     lastRouteFetch.current = { leg, stopsKey, at: Date.now(), ok: false }
+    if (!prev || prev.leg !== leg) setLegMeta(null) // the previous leg's ETA must not show against the new one (a stop change keeps it until the new route lands)
 
     const waypoints = stops
     const pts: [number, number][] = [live.position, ...waypoints, legTarget]
@@ -122,22 +129,51 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
         const points = simplifyPolyline(legs.flatMap((l) => l.polyline))
         routePointsRef.current = points.length >= 2 ? points : [live.position, legTarget]
         setRoutePoints(routePointsRef.current)
-        if (lastRouteFetch.current && points.length >= 2) lastRouteFetch.current.ok = true
+        if (lastRouteFetch.current && points.length >= 2) {
+          lastRouteFetch.current.ok = true
+          setLegMeta({ etaMin: legs.reduce((sum, l) => sum + l.etaMin, 0), totalM: routeLengthM(points) })
+        } else {
+          setLegMeta(null) // unusable route: the straight-line fallback must not be paired with an old ETA
+        }
       })
       .catch(() => {
         if (routeFetchSeq.current !== seq) return
         routePointsRef.current = [live.position, legTarget]
         setRoutePoints(routePointsRef.current)
+        setLegMeta(null)
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stops re-fetch keyed by stopsKey, not the array reference
   }, [live, legTarget, leg, stopsKey])
 
   // One coordinate array per route, not two fresh ones per GPS-tick render -- react-native-maps
   // re-sends the whole polyline to the native map whenever the prop identity changes.
+  // Draw only what is still ahead of the car: the line starts at the car and shrinks as it drives (the full line used
+  // to stay on the map, including the road already behind). The remaining distance below is measured on this same line.
+  const { ahead, offRoute } = useMemo(() => {
+    if (!live || routePoints.length < 2) return { ahead: routePoints, offRoute: false }
+    const memo = trimMemo.current
+    if (memo.raw !== routePoints) { memo.raw = routePoints; memo.idx = 0 }
+    // Start a few segments back so a jittery fix or a U-turn can recover instead of staying trimmed ahead of the car.
+    const t = trimRoute(routePoints, live.position, Math.max(0, memo.idx - 3))
+    memo.idx = t.segIdx
+    return { ahead: t.points, offRoute: t.offRouteM > ROUTE_ON_ROUTE_M }
+  }, [live, routePoints])
   const routeCoords = useMemo(
-    () => routePoints.map(([latitude, longitude]) => ({ latitude, longitude })),
-    [routePoints],
+    () => ahead.map(([latitude, longitude]) => ({ latitude, longitude })),
+    [ahead],
   )
+
+  // Road distance left on the current leg, updated on every fix with no request. Before a route has loaded (or when the
+  // fetch failed and the line is a straight fallback) it is the straight-line distance, shown with a "~".
+  const remaining = useMemo(() => {
+    if (!live || !legTarget) return null
+    if (legMeta) {
+      // Far from the drawn road the trimmed line starts at the next vertex, so measure from the car to keep the figure honest.
+      const m = routeLengthM(offRoute && live ? [live.position, ...ahead] : ahead)
+      return { m, approx: false, etaMin: scaledEtaMin(legMeta.etaMin, m, legMeta.totalM) }
+    }
+    return { m: haversineMetres(live.position, legTarget), approx: true, etaMin: null }
+  }, [live, legTarget, legMeta, ahead, offRoute])
 
   if (permissionDenied) {
     return (
@@ -184,6 +220,11 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
           </>
         ) : null}
       </MapView>
+      {remaining ? (
+        <View pointerEvents="none" style={[styles.chip, { top: insets.top + spacing.sm }]} accessibilityLiveRegion="polite">
+          <Text style={styles.chipText}>{formatRemaining(remaining.m, remaining.etaMin, remaining.approx)}</Text>
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -191,4 +232,18 @@ export function ActiveRideMap({ pickup, destination, leg, stops = [] }: ActiveRi
 const styles = StyleSheet.create({
   fallback: { backgroundColor: colors.surface3, alignItems: 'center', justifyContent: 'center', padding: spacing.md },
   fallbackText: { ...typography.label, color: colors.ink600, textAlign: 'center' },
+  chip: {
+    position: 'absolute',
+    left: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface ?? '#fff',
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  chipText: { ...typography.label, color: colors.ink900, fontFamily: fonts.bold },
 })
