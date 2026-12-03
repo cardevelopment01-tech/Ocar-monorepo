@@ -83,7 +83,7 @@ export function DriverCard({ ride, stale, rideId, canCall, unreadChatCount, onOp
       {callError ? <Text style={styles.callError} accessibilityLiveRegion="polite">{callError}</Text> : null}
 
       {stale ? (
-        <Text style={styles.staleNote} accessibilityLiveRegion="polite">Driver's location hasn't updated in a few minutes</Text>
+        <Text style={styles.staleNote} accessibilityLiveRegion="polite">Showing the driver's last known location.</Text>
       ) : null}
     </View>
   )
