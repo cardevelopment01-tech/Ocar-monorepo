@@ -80,8 +80,7 @@ export function useRideTracking(rideId: string) {
       const detail = await fetchRide(rideId)
       // A degraded-mode poll re-reads the whole ride every few seconds; replacing state with an identical copy would
       // re-render the screen and re-run the route effect for nothing. The age changes every call, so leave it out.
-      const { driverLocationAgeS: _age, ...stable } = detail
-      const key = JSON.stringify(stable)
+      const key = JSON.stringify(detail, (k, v) => (k === 'driverLocationAgeS' ? undefined : v))
       if (key !== lastDetailKey.current) { lastDetailKey.current = key; setRide(detail) }
       setLoadError(false)
       if (detail.driverCurrentLat != null && detail.driverCurrentLng != null) {
