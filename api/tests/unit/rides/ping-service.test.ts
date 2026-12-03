@@ -84,19 +84,23 @@ describe('authorizePing status map', () => {
 describe('acceptPing', () => {
   it('sends a location through the normal position path', async () => {
     await acceptPing(42n, 900n, { kind: 'location', lat: 20.3, lng: 85.8, recordedAt: '2026-11-30T10:00:00.000Z' }, 'native')
-    expect(m.updateLocation).toHaveBeenCalledWith(42n, expect.objectContaining({ sessionId: 900n, lat: 20.3, lng: 85.8 }))
+    expect(m.updateLocation).toHaveBeenCalledWith(42n, expect.objectContaining({ sessionId: 900n, lat: 20.3, lng: 85.8 }), { liveOnly: true })
     expect(m.heartbeat).not.toHaveBeenCalled()
   })
-  it('treats a location during a ride as a heartbeat only', async () => {
+  it('sends a location during a ride through the position path as live-only, not as a heartbeat', async () => {
     m.hasRide.mockResolvedValue(true)
     await acceptPing(42n, 900n, { kind: 'location', lat: 20.3, lng: 85.8 }, 'native')
-    expect(m.heartbeat).toHaveBeenCalledWith(42n, 900n)
-    expect(m.updateLocation).not.toHaveBeenCalled()
+    expect(m.updateLocation).toHaveBeenCalledWith(42n, expect.objectContaining({ lat: 20.3, lng: 85.8 }), { liveOnly: true })
+    expect(m.heartbeat).not.toHaveBeenCalled()
   })
   it('422 for a bad body or a location without coordinates', async () => {
     expect(await code(acceptPing(42n, 900n, { kind: 'nope' }, 'native'))).toBe('422 VALIDATION_ERROR')
     expect(await code(acceptPing(42n, 900n, { kind: 'location' }, 'native'))).toBe('422 VALIDATION_ERROR')
     expect(await code(acceptPing(42n, 900n, { kind: 'location', lat: 999, lng: 1 }, 'native'))).toBe('422 VALIDATION_ERROR')
+  })
+  it('401 AUTH_TOKEN_INVALID (not 403 BANNED) when the position path says the session is not the driver\'s', async () => {
+    m.updateLocation.mockRejectedValue(Object.assign(new Error('x'), { appCode: 'SESSION_MISMATCH', httpStatus: 403 }))
+    expect(await code(acceptPing(42n, 900n, { kind: 'location', lat: 1, lng: 1 }, 'native'))).toBe('401 AUTH_TOKEN_INVALID')
   })
   it('409 SESSION_ENDED from a heartbeat or from the position path', async () => {
     m.heartbeat.mockResolvedValue('ended')
