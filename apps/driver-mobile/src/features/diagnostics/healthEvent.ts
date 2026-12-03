@@ -54,6 +54,8 @@ export function resumeGapData(awayMs: number, fixAgeMs: number | null, minAwayMs
 export type GpsProbe = { probe: 'ok' | 'timeout' | 'error'; tookS: number | null; accuracyM: number | null }
 
 /** Flat data for a confirmed tracking problem: which one, how long it has been quiet, and the result of one GPS test (when it was run). */
-export function trackingIssueData(issue: string, sinceOnlineMs: number, fixAgeMs: number | null, probe: GpsProbe | null): EventData {
-  return { issue, sinceOnlineS: secs(sinceOnlineMs), fixAgeS: secs(fixAgeMs), probe: probe?.probe ?? 'not_run', probeTookS: probe?.tookS ?? null, probeAccuracyM: probe?.accuracyM ?? null }
+export function trackingIssueData(issue: string, sinceOnlineMs: number, fixAgeMs: number | null, probe: GpsProbe | null, startError: string | null = null): EventData {
+  const data: EventData = { issue, sinceOnlineS: secs(sinceOnlineMs), fixAgeS: secs(fixAgeMs), probe: probe?.probe ?? 'not_run', probeTookS: probe?.tookS ?? null, probeAccuracyM: probe?.accuracyM ?? null }
+  if (startError) data['startError'] = startError.slice(0, 60)
+  return data
 }
