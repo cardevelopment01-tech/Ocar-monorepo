@@ -229,8 +229,13 @@ export default function ActiveRideScreen() {
   // only routed through once it's reachable on the current leg.
   const guidedStops =
     status === 'in_progress' || isReturning
-      ? ride.stops.filter((s) => s.status === 'pending').map((s) => ({ sequence: s.sequence, lat: s.lat, lng: s.lng }))
+      ? ride.stops.filter((s) => s.status === 'pending').map((s) => ({ sequence: s.sequence, lat: s.lat, lng: s.lng, address: s.address ?? null, arrivedAt: s.arrivedAt }))
       : []
+  // "Stop 2 of 3" in the guided map's stop row: reached plus pending, skipped ones left out.
+  const guidedStopCounts = {
+    done: ride.stops.filter((s) => s.status === 'reached').length,
+    total: ride.stops.filter((s) => s.status !== 'skipped').length,
+  }
 
   // ── Stage sheet content: accepted -> driver_arrived -> in_progress -> returning ──
   // One header + one pinned primary action per stage; while a rider-added stop is pending the
@@ -310,6 +315,7 @@ export default function ActiveRideScreen() {
           rideId={rideId}
           destination={navigateTarget}
           stops={guidedStops}
+          stopCounts={guidedStopCounts}
           meterWait={ride.rideType === 'one_way'}
           curbPickup={!isReturning && !showsDestination}
           onClose={() => setNavView('diy')}
