@@ -345,7 +345,7 @@ export function RideRequestOverlay() {
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'android' ? ANDROID_NAV_CLEARANCE : 0) + spacing.md
 
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={handleBack}>
+    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { handleBack() }}>
       <View style={styles.root}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.scrim, backdropStyle]} />
 

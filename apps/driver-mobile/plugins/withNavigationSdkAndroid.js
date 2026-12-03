@@ -28,7 +28,7 @@ module.exports = function withNavigationSdkAndroid(config) {
     if (!contents.includes('desugar_jdk_libs_nio')) {
       config.modResults.contents = config.modResults.contents.replace(
         /dependencies\s*\{/,
-        `dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.0.4'`
+        `dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'`
       );
     }
 

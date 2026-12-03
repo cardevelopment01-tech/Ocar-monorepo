@@ -1,5 +1,5 @@
 import { forwardRef } from 'react'
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native'
+import { StyleSheet, Text, TextInput, View, type TextInputProps, type TextInputInstance } from 'react-native'
 import { colors, fonts, spacing, typography } from '../theme/tokens'
 
 export type InputProps = TextInputProps & {
@@ -7,7 +7,7 @@ export type InputProps = TextInputProps & {
   error?: string
 }
 
-export const Input = forwardRef<TextInput, InputProps>(function Input({ label, error, style, ...inputProps }, ref) {
+export const Input = forwardRef<TextInputInstance, InputProps>(function Input({ label, error, style, ...inputProps }, ref) {
   return (
     <View style={styles.container}>
       {label ? <Text style={styles.label}>{label}</Text> : null}

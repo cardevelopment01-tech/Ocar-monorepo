@@ -394,7 +394,7 @@ export default function BookingFareScreen() {
                       )
                     })}
                   </View>
-                ) : null
+                ) : undefined
               }
               renderItem={({ item }) => {
                 const noCars = driversPolled && (driverEta[item.id]?.count ?? 0) === 0

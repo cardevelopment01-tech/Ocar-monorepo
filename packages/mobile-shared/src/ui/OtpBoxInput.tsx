@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, type TextInputProps } from 'react-native'
+import { Pressable, StyleSheet, Text, TextInput, type TextInputProps, type TextInputInstance } from 'react-native'
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated'
 import { h } from '../theme/brand'
 import { colors, radii, fonts } from '../theme/tokens'
@@ -36,7 +36,7 @@ export type OtpBoxInputProps = Omit<TextInputProps, 'value' | 'onChangeText' | '
 export function OtpBoxInput({
   length = 6, value, onChangeText, error = false, success = false, busy = false, autoFocus, boxWidth, boxHeight, digitFontSize, gap, ...inputProps
 }: OtpBoxInputProps) {
-  const inputRef = useRef<TextInput>(null)
+  const inputRef = useRef<TextInputInstance>(null)
   const digits = Array.from({ length }, (_, i) => value[i] ?? '')
   // The box the next keystroke lands in -- highlighted so the row always shows
   // where you are, the way Stripe/Apple's own OTP fields do.

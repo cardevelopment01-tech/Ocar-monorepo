@@ -49,10 +49,16 @@
       "esbuild",
       "msgpackr-extract"
     ],
+    "peerDependencyRules": {
+      "allowedVersions": {
+        "react-native>react": "19"
+      }
+    },
     "patchedDependencies": {
-      "expo-audio@57.0.5": "patches/expo-audio@57.0.5.patch",
-      "expo-speech@57.0.3": "patches/expo-speech@57.0.3.patch",
-      "react-native-maps@1.27.2": "patches/react-native-maps@1.27.2.patch"
+      "expo-audio@58.0.12": "patches/expo-audio@58.0.12.patch",
+      "expo-speech@58.0.4": "patches/expo-speech@58.0.4.patch",
+      "react-native-maps@1.29.11": "patches/react-native-maps@1.29.11.patch",
+      "payu-non-seam-less-react@4.2.9": "patches/payu-non-seam-less-react@4.2.9.patch"
     }
   }
 }

@@ -12,8 +12,8 @@
     "react-native": "*"
   },
   "devDependencies": {
-    "expo": "57.0.22",
-    "react-native": "0.86.3",
+    "expo": "58.1.1",
+    "react-native": "0.88.1",
     "typescript": "^5.0.0"
   }
 }

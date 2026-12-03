@@ -131,7 +131,7 @@ export function UpdateGate({ app, baseURL, isBusy, logoSource, supportMailto }: 
 
   if (ui === 'hard') {
     return (
-      <Modal visible animationType="fade" statusBarTranslucent onRequestClose={exitOnBack}>
+      <Modal visible animationType="fade" statusBarTranslucent onRequestClose={() => { exitOnBack() }}>
         <View style={[styles.hard, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.lg }]}>
           <Image source={logoSource} style={styles.logo} resizeMode="contain" accessibilityIgnoresInvertColors />
           <Text style={styles.hardTitle} accessibilityRole="header">Please update Ocar to continue</Text>

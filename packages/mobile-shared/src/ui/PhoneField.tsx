@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Keyboard, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Keyboard, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native'
 import { Feather } from '@expo/vector-icons'
 import Animated, { FadeIn, FadeOut, ReduceMotion, ZoomIn } from 'react-native-reanimated'
 import { h } from '../theme/brand'
@@ -19,7 +19,7 @@ type Props = {
 /** The login phone number field: +91 in front, the number grouped 98765 43210, a teal ring while it has focus and a check at ten digits.
  *  A paste of "+91 98765 43210" or "098765 43210" becomes the right ten digits. */
 export function PhoneField({ value, onChangeText, locked = false, autoFocus, onSubmitEditing }: Props) {
-  const ref = useRef<TextInput>(null)
+  const ref = useRef<TextInputInstance>(null)
   const [focused, setFocused] = useState(false)
 
   useEffect(() => {
