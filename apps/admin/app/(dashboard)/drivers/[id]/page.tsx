@@ -25,6 +25,7 @@ import {
   InitialsAvatar, fmt, docLabel, REQUIRED_DRIVER_DOCS, requiredVehicleDocs, DocCheckItem,
 } from '../shared'
 import { extractErrorMessage } from '@/lib/http-errors'
+import { DeviceHealthCard } from './DeviceHealthCard'
 
 type Tab = 'overview' | 'documents' | 'vehicle' | 'activity' | 'rides' | 'earnings' | 'history'
 const TABS: { key: Tab; label: string }[] = [
@@ -988,6 +989,7 @@ export default function DriverDetailPage() {
 
           {activeTab === 'activity' && (
             <div className="space-y-5">
+              <DeviceHealthCard health={d.device_health ?? null} nowMs={Date.now()} />
               <div>
                 <p className="text-xs font-semibold text-text-secondary mb-2">Warnings</p>
                 {d.warnings.length === 0 ? (
