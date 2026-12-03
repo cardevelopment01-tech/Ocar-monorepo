@@ -4,6 +4,7 @@ import { useDriverSessionStore } from '@/store/useDriverSessionStore'
 import { useAuthStore } from '@/store/useAuthStore'
 import { connectSocket, disconnectSocket } from '@/services/socket'
 import { ensureBackgroundTracking, stopBackgroundTracking } from '@/services/location/backgroundTask'
+import { isAppInForeground } from '@/services/appForeground'
 import { fetchCurrentSession } from './api'
 import { decideSessionSync } from './sessionReconcile'
 
@@ -32,10 +33,13 @@ export async function resyncSessionFromServer(): Promise<void> {
   // Covers a cold relaunch while online (persisted store or server-restored session): the
   // task may survive but its ride-interval subscription never does.
   if (useDriverSessionStore.getState().isOnline) {
+    // The server call above can outlast the driver's time on screen, and Android 14+ will not create the location service from the
+    // background. Skip: the next foreground resync starts it. This is not a failure, so the driver is not warned.
+    if (!isAppInForeground()) return
     const sid = useDriverSessionStore.getState().sessionId ?? undefined
     await ensureBackgroundTracking()
       .then(() => useDriverSessionStore.getState().setTrackingFailed(false, sid))
-      .catch(() => useDriverSessionStore.getState().setTrackingFailed(true, sid))
+      .catch(() => { if (isAppInForeground()) useDriverSessionStore.getState().setTrackingFailed(true, sid) })
   }
 }
 

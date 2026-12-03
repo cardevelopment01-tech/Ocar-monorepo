@@ -5,6 +5,7 @@ import { captureError, getApiErrorMessage, getGoOnlinePosition } from '@ocar/mob
 import { useDriverSessionStore } from '@/store/useDriverSessionStore'
 import { connectSocket } from '@/services/socket'
 import { startBackgroundTracking } from '@/services/location/backgroundTask'
+import { isAppInForeground } from '@/services/appForeground'
 import { promptOverlayPermissionOnce } from '@/features/floating-icon/promptOverlayPermission'
 import { goOnline as apiGoOnline } from './api'
 import { runGoOnline } from './goOnlineSequence'
@@ -81,7 +82,8 @@ export function useConfirmGoOnline(
         reportError: (err, where) => {
           captureError(err, { where: `go_online_${where}` })
           // the driver is online but nothing is tracking them: say so on Home instead of leaving them waiting for requests
-          if (where === 'tracking') setTrackingFailed(true, sessionId)
+          // Only when the app is on screen: a start refused because the driver already left is not the phone's fault, and the next foreground resync retries it.
+          if (where === 'tracking' && isAppInForeground()) setTrackingFailed(true, sessionId)
         },
         defaultPosition: { lat: DEFAULT_LAT, lng: DEFAULT_LNG },
         retryDelayMs: 2000,
