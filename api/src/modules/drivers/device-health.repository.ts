@@ -49,6 +49,8 @@ export async function saveDeviceHealth(
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
+    // A diagnostic must never queue behind other work or hold one of the few pooled connections for long.
+    await c.query("SET LOCAL lock_timeout = '2s'; SET LOCAL statement_timeout = '5s'")
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`driver_device_health:${driverId}`])
     const next = merge(await getDeviceHealth(driverId, c))
     if (next) await upsertDeviceHealth(c, driverId, next)

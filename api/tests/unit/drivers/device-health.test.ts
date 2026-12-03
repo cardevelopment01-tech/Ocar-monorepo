@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mergeDeviceHealth, MAX_RECENT_EXITS, type DeviceHealthRow, type DiagnosticsReport } from '@/modules/drivers/device-health'
+import { mergeDeviceHealth, isOlderVersion, MAX_RECENT_EXITS, type DeviceHealthRow, type DiagnosticsReport } from '@/modules/drivers/device-health'
 
 const NOW = Date.parse('2026-12-02T10:00:00Z')
 const MIN = 60_000
@@ -110,5 +110,30 @@ describe('mergeDeviceHealth', () => {
     const copy = JSON.stringify(prev)
     mergeDeviceHealth(prev, report({ exits: [{ at: NOW - MIN, reason: 'other', importance: 125 }] }), NOW)
     expect(JSON.stringify(prev)).toBe(copy)
+  })
+})
+
+describe('device fields and app version', () => {
+  const withVersion = (v: string | null) => report({ device: { ...device, appVersion: v as unknown as string } })
+  it('a late report from an older app build does not roll the device fields back', () => {
+    const prev = mergeDeviceHealth(null, report({ device: { ...device, appVersion: '1.5.1', model: 'NEW' } }), NOW)!
+    expect(mergeDeviceHealth(prev, report({ device: { ...device, appVersion: '1.5.0', model: 'OLD' } }), NOW)).toBeNull()
+  })
+  it('a newer build updates them', () => {
+    const prev = mergeDeviceHealth(null, report({ device: { ...device, appVersion: '1.5.0' } }), NOW)!
+    expect(mergeDeviceHealth(prev, report({ device: { ...device, appVersion: '1.5.1' } }), NOW)).toMatchObject({ app_version: '1.5.1' })
+  })
+  it('an empty value keeps what is stored instead of erasing it', () => {
+    const prev = base()
+    expect(mergeDeviceHealth(prev, withVersion(null), NOW)).toBeNull()
+    expect(mergeDeviceHealth(prev, report({ device: { ...device, brand: '' } }), NOW)).toBeNull()
+  })
+  it('compares dotted versions numerically', () => {
+    expect(isOlderVersion('1.5.0', '1.5.1')).toBe(true)
+    expect(isOlderVersion('1.10.0', '1.9.0')).toBe(false)
+    expect(isOlderVersion('1.5.1', '1.5.1')).toBe(false)
+    expect(isOlderVersion('1.5', '1.5.1')).toBe(true)
+    expect(isOlderVersion('x', '1.5.1')).toBe(false)
+    expect(isOlderVersion(null, '1.5.1')).toBe(false)
   })
 })

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS driver_device_health (
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 ) WITH (fillfactor = 85);
 
+DROP TRIGGER IF EXISTS driver_device_health_updated_at ON driver_device_health;
 CREATE TRIGGER driver_device_health_updated_at
   BEFORE UPDATE ON driver_device_health
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();

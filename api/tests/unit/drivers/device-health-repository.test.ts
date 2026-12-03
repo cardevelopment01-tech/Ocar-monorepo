@@ -23,8 +23,8 @@ describe('saveDeviceHealth', () => {
 
   it('locks the driver, reads, writes and commits, in that order, on one connection', async () => {
     await saveDeviceHealth(7n, () => row)
-    expect(sql()).toEqual(['BEGIN', 'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'SELECT app_version, brand,', 'INSERT INTO driver_device_health', 'COMMIT'])
-    expect(m.query.mock.calls[1]![1]).toEqual(['driver_device_health:7'])
+    expect(sql()).toEqual(['BEGIN', 'SET LOCAL lock_timeout', 'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'SELECT app_version, brand,', 'INSERT INTO driver_device_health', 'COMMIT'])
+    expect(m.query.mock.calls[2]![1]).toEqual(['driver_device_health:7'])
     expect(m.release).toHaveBeenCalledTimes(1)
   })
 

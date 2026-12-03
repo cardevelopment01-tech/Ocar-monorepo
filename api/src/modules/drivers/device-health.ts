@@ -52,6 +52,24 @@ const int = (v: unknown, min = -2_147_483_648, max = 2_147_483_647): number | nu
   return n >= min && n <= max ? n : null
 }
 const iso = (ms: number): string => new Date(ms).toISOString()
+/** True when `next` is a lower app version than `prev` (dotted numbers, missing parts read as 0). Unparseable on either side: not older. */
+export function isOlderVersion(next: string | null, prev: string | null): boolean {
+  const parts = (v: string | null): number[] | null => {
+    if (!v) return null
+    const p = v.split(/[.+-]/).map((x) => Number.parseInt(x, 10))
+    return p.length > 0 && p.every(Number.isFinite) ? p : null
+  }
+  const a = parts(next)
+  const b = parts(prev)
+  if (!a || !b) return false
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0
+    const y = b[i] ?? 0
+    if (x !== y) return x < y
+  }
+  return false
+}
+
 const isNewer = (atMs: number, storedIso: string | null): boolean => storedIso === null || atMs >= Date.parse(storedIso)
 
 /** The newest event of a type that is not stale or from the future. */
@@ -70,11 +88,16 @@ export function mergeDeviceHealth(prev: DeviceHealthRow | null, report: Diagnost
   const base = prev ?? EMPTY
   const next: DeviceHealthRow = { ...base, recent_exits: base.recent_exits }
   const d = report.device
-  next.app_version = str(d.appVersion, 20)
-  next.brand = str(d.brand, 40)
-  next.model = str(d.model, 60)
-  next.sdk = int(d.sdk)
-  next.total_mem_mb = int(d.totalMemMb)
+  // The device fields come from the newest report, but a late report from an OLDER app build (queued before an update, or from a second phone)
+  // must not roll them back, and a field that arrives empty keeps what is stored.
+  const reportedVersion = str(d.appVersion, 20)
+  if (!isOlderVersion(reportedVersion, base.app_version)) {
+    next.app_version = reportedVersion ?? base.app_version
+    next.brand = str(d.brand, 40) ?? base.brand
+    next.model = str(d.model, 60) ?? base.model
+    next.sdk = int(d.sdk) ?? base.sdk
+    next.total_mem_mb = int(d.totalMemMb) ?? base.total_mem_mb
+  }
 
   const events = report.events ?? []
 

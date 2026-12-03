@@ -6,7 +6,7 @@ vi.mock('@/db/redis', () => ({
 }))
 vi.mock('@/modules/drivers/device-health.repository', () => ({ saveDeviceHealth: m.save }))
 
-import { recordDeviceHealth, MAX_REPORTS_PER_DRIVER_PER_HOUR } from '@/modules/drivers/device-health.service'
+import { recordDeviceHealth, MAX_REPORTS_PER_DRIVER_PER_HOUR, STORE_WAIT_MS } from '@/modules/drivers/device-health.service'
 import type { DeviceHealthRow } from '@/modules/drivers/device-health'
 
 const report = { device: { brand: 'vivo', model: 'V2648', sdk: 36, totalMemMb: 7286, appVersion: '1.5.1' } }
@@ -48,6 +48,30 @@ describe('recordDeviceHealth', () => {
     m.exec.mockResolvedValue(replies(MAX_REPORTS_PER_DRIVER_PER_HOUR + 1, 1000))
     await recordDeviceHealth(7n, report)
     expect(m.save).not.toHaveBeenCalled()
+  })
+
+  it('past the limit, still keeps the process exits (and only those)', async () => {
+    m.exec.mockResolvedValue(replies(MAX_REPORTS_PER_DRIVER_PER_HOUR + 1, 1000))
+    const exit = { at: Date.now() - 1000, reason: 'low_memory', importance: 125 }
+    await recordDeviceHealth(7n, { ...report, exits: [exit], events: [{ at: Date.now(), type: 'tracking_issue', data: { issue: 'no_signal' } }] })
+    expect(m.save).toHaveBeenCalledTimes(1)
+    const merge = m.save.mock.calls[0]![1] as (prev: null) => DeviceHealthRow | null
+    expect(merge(null)).toMatchObject({ recent_exits: [expect.objectContaining({ reason: 'low_memory' })], last_issue: null })
+  })
+
+  it('does not make the request wait past the limit when Redis hangs', async () => {
+    vi.useFakeTimers()
+    try {
+      m.exec.mockReturnValue(new Promise(() => undefined))
+      const done = vi.fn()
+      void recordDeviceHealth(7n, report).then(done)
+      await vi.advanceTimersByTimeAsync(STORE_WAIT_MS - 1)
+      expect(done).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2)
+      expect(done).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('still saves at exactly the limit', async () => {
