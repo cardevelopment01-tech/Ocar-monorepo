@@ -989,6 +989,21 @@ terraform plan   # no -var/-var-file needed, ever
 terraform apply
 ```
 
+## Patching and the 3-instance spike
+
+**What happened (2026-12-03).** The group went to 3 instances with no traffic increase. Cause: the launch template boots the stock Canonical Ubuntu 24.04 image (looked up with `most_recent`, fixed at the last `terraform apply`), and Ubuntu's own `apt-daily` and `unattended-upgrades` timers are on by default. On a boot from an older image they catch up the whole package backlog, burn CPU for many minutes, and the CPU target-tracking policy (target 19%, `ASGAverageCPUUtilization`) read that as demand and scaled out. Each new instance did the same boot work, so it fed itself until it settled. It is not an AWS-side event and not a security incident.
+
+**What is in place now.**
+- `templates/user_data.sh.tpl` turns the apt timers off and masks the update services at the very start of boot, writes `Unattended-Upgrade "0"`, and sets a 10 minute dpkg lock wait so its own `apt-get` calls never fail on a lock.
+- The scaling policy has `estimated_instance_warmup = 600`, so a new instance's boot CPU is left out of the average until it has settled (the default 300 s is shorter than a boot).
+
+**How instances get patched now.** They are never patched in place. A deploy replaces them, and the image they boot is whatever the launch template resolved at the last apply. To pick up a newer Ubuntu image and its security fixes:
+1. `pnpm infra:prd:plan`, and check that the only change is the `image_id` (and the launch template version).
+2. Apply with the guarded prd command (`pnpm infra:prd:apply`, with approval). The ASG `instance_refresh` replaces the running instance with a new one before removing the old (100% healthy), so there is no gap.
+3. Do this about once a month, and straight away for an urgent Ubuntu security notice.
+
+**Checks.** On a running instance (SSM Run Command, read-only): `systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer unattended-upgrades` should say `masked` or `disabled`; `grep Unattended /etc/apt/apt.conf.d/20auto-upgrades` should say `"0"`. The instance count should stay at the desired value after a deploy; if it climbs with no traffic, look at `/var/log/user-data.log` and `uptime` on the new ones first.
+
 ## Stand up / tear down staging
 
 Staging is `stg`. Bring-up, changes (instance, database) and teardown are in `docs/STG_ENVIRONMENT.md`:

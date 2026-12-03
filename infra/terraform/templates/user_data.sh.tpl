@@ -8,6 +8,18 @@
 set -euxo pipefail
 exec > >(tee /var/log/user-data.log) 2>&1
 
+# Instances here are disposable: a deploy replaces them, so they are never patched in place. Ubuntu's own apt timers
+# (apt-daily, apt-daily-upgrade -> unattended-upgrades) are switched off at the very start of boot. Left on, they catch up the
+# whole package backlog of an older image on first boot, burn CPU for many minutes, hold the dpkg lock against the apt calls
+# below, and push the ASG's CPU target-tracking policy into scaling out with no traffic (the 3-instance spike of 2026-12-03).
+# Patching happens by moving to a newer image: see "Patching and the 3-instance spike" in docs/OPS_RUNBOOK.md.
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer || true
+systemctl mask apt-daily.service apt-daily-upgrade.service apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
+printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+# A run that already started keeps the dpkg lock: wait for it (up to 10 min) instead of failing the boot, and never stop it mid-install.
+printf 'DPkg::Lock::Timeout "600";\n' > /etc/apt/apt.conf.d/99ocar-lock-timeout
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+
 apt-get update -y
 apt-get install -y docker.io curl
 systemctl enable --now docker
