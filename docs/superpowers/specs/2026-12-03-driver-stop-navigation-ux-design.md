@@ -24,7 +24,7 @@ When a ride has stops, the driver should always know, at a glance and without le
 ## Constraints
 
 - Google's navigation view cannot host our views except one portrait-only secondary-header slot; layout control beyond that means taking over the whole screen. So the stop UI is a **React Native overlay above the map**, like the existing control strip and SOS button.
-- The overlay must not collide with Google's header (top) or the existing control strip (`GUIDED_CONTROLS_HEIGHT`, bottom: Close guidance, sound, SOS).
+- The overlay must not collide with Google's own UI: the turn banner on top (it is a black block only while there is no maneuver to show), and at the bottom Google's trip-progress bar (about 72 dp, e.g. "2 hr 28 min · 109 km") sitting directly above our control strip (`GUIDED_CONTROLS_HEIGHT`: Close guidance, sound, SOS). Google also draws a report-incident button and a compass at the right edge above that bar. Seen on the real screen (realme RMX3381, 2026-12-03 23:28).
 - `exactOptionalPropertyTypes` and the repo's lint rules apply. Animation uses `react-native-reanimated` (already used by `TransientToast`).
 
 ## Approaches considered
@@ -34,12 +34,12 @@ When a ride has stops, the driver should always know, at a glance and without le
 
 ## Design
 
-### The stop card (bottom, above the control strip)
+### The stop card (bottom, above Google's trip-progress bar)
 
 One component, three visual states, one container that morphs between them.
 
-1. **Collapsed (default while driving to a stop).** A slim pill: `Stop 1 of 2 · <short address> · 3.2 km`. Distance comes from the navigation SDK's remaining-distance listener; if it is not available, fall back to straight-line distance from the driver's position. Hidden when no stop is pending (the final leg shows nothing extra).
-2. **Arrived, one-way (wait is billed).** On the SDK's arrival event the pill springs open into a card: headline `Reached Stop 1`, the wait pill `Waiting 0:42` (same warning tone and style as `StopCard`'s wait pill), and `SlideToConfirm` labelled `Slide to continue trip`. Guidance is paused (not closed) while it is open.
+1. **Collapsed (default while driving to a stop).** Placed above Google's trip-progress bar (control strip height plus about 72 dp plus a small gap, measured at runtime, not hard-coded) and kept narrow, leaving about 72 dp free at the right so Google's report button is never covered. A slim pill: `Stop 1 of 2 · <short address> · 3.2 km`. Distance comes from the navigation SDK's remaining-distance listener; if it is not available, fall back to straight-line distance from the driver's position. Hidden when no stop is pending (the final leg shows nothing extra).
+2. **Arrived, one-way (wait is billed).** On the SDK's arrival event the pill widens to full width and springs open into a card (covering the report button for the length of the stop is acceptable): headline `Reached Stop 1`, the wait pill `Waiting 0:42` (same warning tone and style as `StopCard`'s wait pill), and `SlideToConfirm` labelled `Slide to continue trip`. Guidance is paused (not closed) while it is open.
 3. **Reached, other ride types (no wait).** The pill briefly expands to `Reached Stop 1 · continuing to Stop 2`, holds about 2.5 s, then folds back to collapsed as guidance moves on by itself (today's behaviour, now with feedback).
 4. **Error.** Amber state: `Couldn't save this stop`, a single `Retry` button. The stop stays pending server-side exactly as today; Retry repeats the same call.
 
@@ -78,6 +78,6 @@ Rider adds or skips a stop mid-trip: the count in the pill updates and the pill 
 
 ## Calls I made (for the owner to check)
 
-- Bottom placement (above the control strip) rather than top, to stay clear of Google's header and to keep it in thumb reach.
+- Bottom placement (above Google's trip-progress bar and our control strip) rather than top, to stay clear of Google's header and to keep it in thumb reach. Corrected 2026-12-03 after seeing the real screen: the first draft put the card directly above the control strip and would have overlapped Google's trip-progress bar and report button.
 - Collapsed-by-default so the map stays the hero.
 - Add `expo-haptics` (new native dependency), with `Vibration` as the fallback.
