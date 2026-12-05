@@ -11,6 +11,7 @@ import crypto from 'crypto'
 import { config } from '@/config'
 import { getConfigValue } from '@/lib/system-config'
 import { assertCityRideAllowed, cityStopLimitError, parseCityStopLimit, parseTripMode, stopLimitFor } from './city-ride'
+import { startAssignment } from './assignment.service'
 import * as repo from './rides.repository'
 import { storeShadowLeg, recordShadowPing } from './eta-shadow'
 import { getTodayStatus } from '@/modules/drivers/driver-verification.repository'
@@ -2953,6 +2954,7 @@ export async function adminAssignDriver(
       throw Object.assign(new Error('Ride was accepted by another driver — please refresh'), { httpStatus: 409 })
     }
     expireRideRequests(cancelledOnAccept, rideId, 'assigned')
+    await startAssignment(rideId, driverId, 'ops')
 
     const graceMs = FORCE_ASSIGN_GRACE_MINUTES * 60_000
     const job = await queues[QUEUE_NAMES.DISPATCH].add(

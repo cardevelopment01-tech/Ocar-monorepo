@@ -76,6 +76,7 @@ const ALLOWED_VALUES: Record<string, readonly string[]> = {
   kyc_catchup_enabled: ['true', 'false'],
   // Read as on only when exactly 'true': a typo must be refused, not left looking like an enabled switch.
   dispatch_no_resend_enabled: ['true', 'false'],
+  assignment_unseen_alert_enabled: ['true', 'false'],
   dispatch_head_start_enabled: ['true', 'false'],
   dispatch_spread_enabled: ['true', 'false'],
   eta_shadow_enabled: ['true', 'false'],

@@ -9,6 +9,7 @@ import { withTripWindow } from '@/lib/trip-window'
 import { requireSupportedApp } from '@/modules/app-version/app-version.routes'
 import * as service from './rides.service'
 import { authorizePing, acceptPing, mintPingToken, PingError } from './ping.service'
+import { getAssignment, acknowledgeAssignment } from './assignment.service'
 import { pingLimiter } from '@/middleware/rateLimit.middleware'
 import { rescheduleAdvanceRide } from './advance.service'
 import { listDriverReservations, listStartedBookings, confirmReservation, declineReservation, startReservation } from './reservation.service'
@@ -131,7 +132,15 @@ router.get('/me/active', authenticate(), onlyDriver, async (req, res, next) => {
     const ride = await repo.getActiveRideForDriver(driverId, includeUnsettledCash)
     if (!ride) { res.status(404).json({ error: 'No active ride' }); return }
     const stops = await repo.getRideStops(BigInt(ride.id))
-    res.json({ ...(await service.withPickupWait(withTripWindow(service.maskRideContacts(ride, 'driver')))), stops })
+    const assignment = await getAssignment(BigInt(ride.id), driverId)
+    res.json({ ...(await service.withPickupWait(withTripWindow(service.maskRideContacts(ride, 'driver')))), stops, assignment })
+  } catch (err) { next(err) }
+})
+
+// The driver has seen a ride that was assigned to them (see assignment.service.ts).
+router.post('/:id/acknowledge', authenticate(), onlyDriver, async (req, res, next) => {
+  try {
+    res.json(await acknowledgeAssignment(req.driver!.id, BigInt(req.params['id']!)))
   } catch (err) { next(err) }
 })
 

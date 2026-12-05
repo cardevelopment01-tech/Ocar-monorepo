@@ -33,6 +33,8 @@ export type RideRequestPayload = {
   rideCategoryName?: string
   // a rider offer lowered the fare: estimatedFare is already what the driver earns
   riderOffer?: boolean
+  // An admin asked this driver in particular (the server sets it on a manual request).
+  assignedByOps?: boolean
 }
 
 export type PendingRideRequest = RideRequestPayload & {

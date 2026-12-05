@@ -52,7 +52,7 @@ const CANCEL_REASONS = [
 ]
 
 export default function ActiveRideScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>()
+  const { id, cancel } = useLocalSearchParams<{ id: string; cancel?: string }>()
   const rideId = id ?? ''
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -96,6 +96,13 @@ export default function ActiveRideScreen() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => true)
     return () => sub.remove()
   }, [])
+
+  // "I can't take this ride" on the assigned-ride card lands here: open the usual cancel sheet, which asks for a reason.
+  useEffect(() => {
+    if (cancel !== '1' || status !== 'accepted') return
+    setShowCancelSheet(true)
+    router.setParams({ cancel: undefined })
+  }, [cancel, status, router])
 
   // Rider/system cancel or admin force-resolve: nothing left to do on this ride. Leaving
   // unmounts GoogleGuidedMap, which tears the native nav session down.

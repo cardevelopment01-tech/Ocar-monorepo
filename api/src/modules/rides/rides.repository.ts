@@ -1413,7 +1413,7 @@ export async function createRideAssignment(data: {
            straight_m = COALESCE(EXCLUDED.straight_m, ride_assignments.straight_m), shown_m = COALESCE(EXCLUDED.shown_m, ride_assignments.shown_m),
            radius_m = COALESCE(EXCLUDED.radius_m, ride_assignments.radius_m), rank = COALESCE(EXCLUDED.rank, ride_assignments.rank),
            reach = COALESCE(EXCLUDED.reach, ride_assignments.reach), fast_step = COALESCE(EXCLUDED.fast_step, ride_assignments.fast_step),
-           responded_at = NULL, cancelled_at = NULL, acked_at = NULL
+           responded_at = NULL, cancelled_at = NULL, acked_at = NULL, assigned_by = NULL, driver_acknowledged_at = NULL
        -- Re-offer in a later broadcast round: reopen a declined/expired/cancelled row, else
        -- acceptAssignment (needs status = 'offered') rejects the fresh card with
        -- "Ride no longer available". 'cancelled' matters for admin assignment: cancelAllAssignments()
