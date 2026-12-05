@@ -14,6 +14,7 @@ vi.mock('@/websocket/socket.server', () => ({
 vi.mock('@/modules/notifications/notifications.service', () => ({
   notifyOwner: vi.fn(),
   notifyAllAdmins: vi.fn().mockResolvedValue(undefined),
+  assignedRideChannel: vi.fn().mockResolvedValue('ride_requests_v2'),
 }))
 vi.mock('@/jobs/queues', () => ({
   queues: {
@@ -32,7 +33,7 @@ import { socketEvents } from '@/websocket/socket.server'
 import { adminAssignDriver, forceAssignGraceCheck } from './rides.service'
 
 const baseRide = {
-  id: 5n, status: 'requested', origin_city_id: 1n, category_id: 2n,
+  id: 5n, user_id: 42n, status: 'requested', origin_city_id: 1n, category_id: 2n,
   origin_lat: 20.29, origin_lng: 85.82, origin_address: 'A', destination_address: 'B',
   ride_type: 'one_way', is_return_cab: false, total_estimated: '400', driver_id: null,
 }
