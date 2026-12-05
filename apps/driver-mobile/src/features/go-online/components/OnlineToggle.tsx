@@ -20,19 +20,25 @@ export type OnlineToggleProps = {
   disabled?: boolean
 }
 
+const PULSE_COUNT = 3
+
 // Direct port of apps/driver/src/components/ui/OnlineToggle.tsx -- the real web
 // "go online" control is this 72px circular gradient power-button with an
 // expanding pulse ring when online, never a plain OS Switch.
+//
+// The ring pulses PULSE_COUNT times and stops. It used to repeat forever, which redrew Home (map included) on every frame
+// for as long as a driver waited online, and heated their phones. Do not make it endless again.
 export function OnlineToggle({ isOnline, onToggle, disabled = false }: OnlineToggleProps) {
   const reduced = useReducedMotion()
-  // Home stays mounted under the ride screen; a loop nobody can see still costs a frame callback.
+  // Home stays mounted under the ride screen; do not animate what nobody can see. Coming back to Home pulses again.
   const focused = useIsFocused()
   const active = isOnline && !reduced && focused
   const t = useSharedValue(0)
 
   useEffect(() => {
     if (active) {
-      t.set(withRepeat(withTiming(1, { duration: 1600, easing: Easing.out(Easing.quad) }), -1, false))
+      t.set(0)
+      t.set(withRepeat(withTiming(1, { duration: 1600, easing: Easing.out(Easing.quad) }), PULSE_COUNT, false))
     } else {
       cancelAnimation(t)
       t.set(0)
