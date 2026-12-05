@@ -33,11 +33,16 @@ function harness() {
   app.get('/api/v1/me/user', (req, res) => { (req as unknown as { user: unknown }).user = { id: 42n }; res.json({}) })
   app.get('/api/v1/me/driver', (req, res) => { (req as unknown as { driver: unknown }).driver = { id: 7n }; res.json({}) })
   app.get('/api/v1/me/admin', (req, res) => { (req as unknown as { admin: unknown }).admin = { id: 3n }; res.json({}) })
-  app.get('/api/v1/rides/me/active', (_req, res) => res.status(404).json({ code: 'NO_ACTIVE_RIDE' }))
-  app.get('/api/v1/rides/:id', (_req, res) => res.status(404).json({ code: 'RIDE_NOT_FOUND' }))
+  // Mounted through routers like the real app: Express strips the mount path from req.url while a router handles it
+  const rides = express.Router()
+  rides.get('/me/active', (_req, res) => res.status(404).json({ code: 'NO_ACTIVE_RIDE' }))
+  rides.get('/:id', (_req, res) => res.status(404).json({ code: 'RIDE_NOT_FOUND' }))
+  app.use('/api/v1/rides', rides)
   app.post('/api/v1/auth/otp/verify', (_req, res) => res.status(401).json({ code: 'INVALID_OTP' }))
   app.get('/api/v1/boom', (_req, res) => res.status(500).json({ code: 'INTERNAL_ERROR' }))
-  app.get('/api/v1/admin/safety/sos', (_req, res) => res.json([]))
+  const safety = express.Router()
+  safety.get('/sos', (_req, res) => res.json([]))
+  app.use('/api/v1/admin/safety', safety)
   app.get('/api/v1/notifications/unread-count', (_req, res) => res.json({ count: 0 }))
   const last = async () => {
     await new Promise((r) => setImmediate(r))
@@ -109,7 +114,7 @@ describe('request log line: level policy (warn means someone should look)', () =
 
   it('the driver app\'s deliberate "no active ride" 404 is info, not warn', async () => {
     const { app, last } = harness()
-    await request(app).get('/api/v1/rides/me/active')
+    await request(app).get('/api/v1/rides/me/active?include=unsettled_cash')
     const line = await last()
     expect(line.res.statusCode).toBe(404)
     expect(line.level).toBe(INFO)
