@@ -164,6 +164,19 @@ export async function sendRideRequestPushOnce(
   }
 }
 
+/**
+ * The channel for "a ride was given to you". The loud ring only when every phone of this driver registered it: a push to a channel a phone
+ * never created shows without sound or banner. Any doubt, including a failed lookup, uses the channel all builds have.
+ */
+export async function assignedRideChannel(driverId: bigint): Promise<'ride_requests_v3' | 'ride_requests_v2'> {
+  try {
+    const { v3, legacy } = await repo.getDriverTokensByRideAlert(driverId)
+    return v3.length > 0 && legacy.length === 0 ? 'ride_requests_v3' : 'ride_requests_v2'
+  } catch {
+    return 'ride_requests_v2'
+  }
+}
+
 // Single entry point for anything that should reach an owner's in-app
 // notification feed: persists the feed item, sends the OS push, and emits
 // a live socket update so an already-open app updates without a refetch.

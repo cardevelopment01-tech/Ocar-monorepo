@@ -5,7 +5,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 // and the hand-off at dispatch time. Notifications and sockets are stubbed: they are covered elsewhere.
 const url = process.env['TEST_DATABASE_URL']
 
-const notify = vi.hoisted(() => ({ notifyOwner: vi.fn(async () => undefined), notifyAllAdmins: vi.fn(async () => undefined), notifyRideEvent: vi.fn(async () => undefined) }))
+const notify = vi.hoisted(() => ({ notifyOwner: vi.fn(async () => undefined), notifyAllAdmins: vi.fn(async () => undefined), notifyRideEvent: vi.fn(async () => undefined), assignedRideChannel: vi.fn(async () => 'ride_requests_v2') }))
 // The real accept path also asks for other notifications: those are no-ops here.
 vi.mock('@/modules/notifications/notifications.service', () => new Proxy(notify, { get: (t, k) => (typeof k !== 'string' || k === 'then' || k === '__esModule' ? undefined : k in t ? (t as Record<string, unknown>)[k] : vi.fn(async () => undefined)) }))
 vi.mock('@/websocket/socket.server', () => ({ socketEvents: { sendRideRequest: vi.fn(), sendRideStatusUpdate: vi.fn(), sendDriverAssigned: vi.fn() } }))

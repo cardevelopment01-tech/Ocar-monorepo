@@ -62,7 +62,7 @@ import {
   getDriverWallet,
   getMinWalletBalance,
 } from '@/modules/payments/payments.service'
-import { notifyRidePaymentFailed, notifyAllAdmins, notifyOwner, notifyDriverLowWalletBalance, notifyRideEvent, sendRideRequestGonePush } from '@/modules/notifications/notifications.service'
+import { notifyRidePaymentFailed, notifyAllAdmins, notifyOwner, assignedRideChannel, notifyDriverLowWalletBalance, notifyRideEvent, sendRideRequestGonePush } from '@/modules/notifications/notifications.service'
 import { consumePackageBalance } from '@/modules/packages/packages.service'
 import { renderTemplate } from '@/modules/notifications/templates.service'
 import { tripWindowFields, withTripWindow } from '@/lib/trip-window'
@@ -1257,6 +1257,20 @@ async function promoteNextRoundIfIdle(rideId: bigint): Promise<void> {
   }
 }
 
+/** Tells the rider a driver is on the ride (push and in-app feed, via the notifications worker). Every way a driver gets a ride must call this. */
+function queueRiderAcceptedNotice(rideId: bigint, ride: Awaited<ReturnType<typeof repo.getRideById>>): void {
+  if (!ride?.user_phone) return
+  void queues[QUEUE_NAMES.NOTIFICATIONS].add('ride_accepted', {
+    rideId:      rideId.toString(),
+    userId:      ride.user_id.toString(),
+    userPhone:   ride.user_phone,
+    driverName:  ride.driver_name ?? null,
+    driverPhone: ride.driver_phone ?? null,
+    bookedCategoryName:   ride.booked_category_name ?? null,
+    assignedCategoryName: ride.assigned_category_name ?? null,
+  }, { attempts: 3, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 50, removeOnFail: 20 }).catch(() => {})
+}
+
 export async function acceptRide(driverId: bigint, rideId: bigint) {
   // Same driver-city resolution as goOnline above — no GPS fallback. A driver
   // reaching this point already passed the goOnline city gate, so this should
@@ -1340,17 +1354,7 @@ export async function acceptRide(driverId: bigint, rideId: bigint) {
     })
   }
 
-  if (ride?.user_phone) {
-    void queues[QUEUE_NAMES.NOTIFICATIONS].add('ride_accepted', {
-      rideId:      rideId.toString(),
-      userId:      ride.user_id.toString(),
-      userPhone:   ride.user_phone,
-      driverName:  ride.driver_name ?? null,
-      driverPhone: ride.driver_phone ?? null,
-      bookedCategoryName:   ride.booked_category_name ?? null,
-      assignedCategoryName: ride.assigned_category_name ?? null,
-    }, { attempts: 3, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 50, removeOnFail: 20 }).catch(() => {})
-  }
+  queueRiderAcceptedNotice(rideId, ride)
 
   // Return the full ride payload (same shape as GET /:id for a driver viewer)
   // so the driver app doesn't need a second round-trip just to render the
@@ -2964,10 +2968,12 @@ export async function adminAssignDriver(
     })
 
     socketEvents.sendDriverAssigned(rideId.toString(), { rideId: rideId.toString(), driverId: driverId.toString() })
+    // Read again: only now does the ride carry the driver's name. A failed read must not fail an assignment that has happened.
+    queueRiderAcceptedNotice(rideId, await repo.getRideById(rideId).catch(() => null))
     await notifyOwner({
       ownerType: 'driver', ownerId: driverId, type: 'ride_force_assigned',
-      title: 'You have a new ride', body: 'An admin has assigned you a ride — check your active ride screen.',
-      rideId, tag: `ride-${rideId}`,
+      title: 'Ocar assigned you a ride', body: `Pickup: ${workingRide.origin_address ?? 'see the ride'}. Tap to open it.`,
+      rideId, tag: `ride-${rideId}`, channelId: await assignedRideChannel(driverId),
     })
     return { success: true, mode: 'force' }
   }
@@ -3060,6 +3066,19 @@ export async function forceAssignGraceCheck(rideId: bigint, driverId: bigint): P
   })
 
   socketEvents.sendRideStatusUpdate(rideId.toString(), { status: 'requested', reason: 'force_assign_reverted' })
+
+  // Both people are told. The types are ones installed apps already know how to open: the driver goes Home, the rider to the ride.
+  // Best effort: a failed message must not stop the new search below.
+  await Promise.allSettled([
+    notifyOwner({
+      ownerType: 'driver', ownerId: driverId, type: 'ride_cancelled', rideId,
+      title: 'Ride taken off you', body: 'We did not see you start the assigned ride, so we are giving it to another driver.',
+    }),
+    notifyOwner({
+      ownerType: 'user', ownerId: BigInt(ride.user_id), type: 'advance_searching', rideId,
+      title: 'Finding you another driver', body: 'Your booking is safe. You do not need to do anything.',
+    }),
+  ])
 
   await notifyAllAdmins({
     type: 'force_assign_reverted',

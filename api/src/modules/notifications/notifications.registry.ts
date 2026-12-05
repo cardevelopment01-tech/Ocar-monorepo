@@ -55,7 +55,9 @@ export const NOTIFICATION_TYPES = {
   trip_window_ended:  { channelId: 'ride_updates_v1', ttlSeconds: 1800, collapse: 'ride_type' },
   // ── Ride lifecycle (driver) ──
   ride_manual_request: { channelId: 'ride_requests_v2', ttlSeconds: 30, collapse: 'ride_type' },
-  ride_force_assigned: { channelId: 'ride_updates_v1', ttlSeconds: 60, collapse: 'ride_type' },
+  // A ride the driver did not ask for: the ride request channel (every app creates it; assignedRideChannel() picks the loud one for phones
+  // that registered it), deliverable for the whole 4 minute safety window.
+  ride_force_assigned: { channelId: 'ride_requests_v2', ttlSeconds: 300, collapse: 'ride_type' },
   // Visible nudge when the driver's GPS goes silent mid-trip. Short life on purpose: a phone with no signal would get it late, after
   // tracking is already back, and "location stopped" would then be wrong.
   location_paused:   { channelId: 'ride_updates_v1', ttlSeconds: 180, collapse: 'type' },
