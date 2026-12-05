@@ -3,7 +3,7 @@ import { logger } from '@/lib/logger'
 import { recordAuditLog } from '@/lib/audit-log'
 import { fmtClock, fmtPickup } from '@/lib/ist-format'
 import { advanceBookingEventsTotal } from '@/observability/metrics'
-import { notifyOwner, notifyAllAdmins } from '@/modules/notifications/notifications.service'
+import { notifyOwner, notifyAllAdmins, assignedRideChannel } from '@/modules/notifications/notifications.service'
 import * as repo from '@/modules/rides/rides.repository'
 import type { NotificationType } from '@/modules/notifications/notifications.registry'
 
@@ -413,6 +413,7 @@ export async function dispatchToReservedDriver(
     await notifyOwner({
       ownerType: 'driver', ownerId: driverId, type: 'ride_force_assigned', title: 'Your booking is starting',
       body: `The booking at ${fmtClock(at)} is yours. Tap to open the ride and head to the pickup.`, rideId, tag: `ride-${rideId}`,
+      channelId: await assignedRideChannel(driverId),
     }).catch((err: unknown) => log.error({ err, rideId: rideId.toString() }, 'driver hand-off notice failed'))
     return true
   } catch (err) {
