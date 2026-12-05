@@ -34,6 +34,7 @@ export function serializeReq(req: SerializedRequest) {
 // One request shape for the level policy and the actor props: pino-http infers a single request type for all its callbacks.
 interface LoggedRequest {
   url?: string
+  originalUrl?: string
   method?: string
   route?: unknown
   user?: { id: unknown }
@@ -72,7 +73,8 @@ export function requestLogLevel(
   err?: unknown,
 ): 'error' | 'warn' | 'info' | 'debug' {
   if (res.statusCode >= 500 || err) return 'error'
-  const path = req.url?.split('?')[0]
+  // originalUrl: by the time the response finishes, a router has stripped its mount path from req.url
+  const path = (req.originalUrl ?? req.url)?.split('?')[0]
   if (res.statusCode === 404 && (req.route === undefined || (path !== undefined && EXPECTED_404.has(path)))) return 'info'
   if (res.statusCode >= 400) return 'warn'
   if (isPolling(req.method, path)) return 'debug'
