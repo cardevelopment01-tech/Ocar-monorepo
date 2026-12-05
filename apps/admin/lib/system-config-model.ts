@@ -75,6 +75,7 @@ const META: Record<string, Meta> = {
   driver_idle_pause_seconds:        { group: 'drivers', title: 'Pause a silent driver after', help: 'A driver whose app has gone quiet stops getting ride offers after this long. They resume on their own when the app is heard from again.', suffix: ' seconds' },
   driver_idle_offline_minutes:      { group: 'drivers', title: 'End a silent driver’s session after', help: 'A driver silent for this long is taken offline and told so. Must be longer than the pause period (it is raised to pause + 1 minute if not).', suffix: ' minutes' },
 
+  assignment_unseen_alert_enabled: { group: 'drivers', kind: 'switch', title: 'Alert when an assigned ride is not seen', help: 'Tells ops if a driver has not answered a ride given to them within 2 minutes. Switch on only after the driver app that can answer has rolled out.' },
   native_pinger_enabled:   { group: 'drivers', kind: 'switch', title: 'Native pinger', help: 'Master switch for the native keep-alive in the driver app. Off: no driver is put on it and any already on it falls back to the normal path on its next ping. Off until switched on.', critical: true },
   native_pinger_percent:   { group: 'drivers', kind: 'number', title: 'Native pinger share of drivers', help: 'Share of drivers put on the native pinger, always the same drivers. Needs the master switch on. 0 = nobody.', suffix: '%', critical: true },
   native_pinger_min_version: { group: 'drivers', kind: 'text', title: 'Native pinger minimum app version', help: 'Lowest driver app version that may use it, like 1.6.0.' },

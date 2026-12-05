@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react'
+import { useAssignmentStore } from '@/features/assignment/useAssignmentStore'
+import { isAssignmentNews } from '@/features/assignment/news'
 import { router } from 'expo-router'
 import { getApp } from '@react-native-firebase/app'
 import * as Notifications from 'expo-notifications'
@@ -103,6 +105,7 @@ export function usePushNotificationRouting(): void {
       if (type === 'ride_request' || type === 'ride_manual_request') return
       // The socket may be down (rider: disconnects in background), so don't rely on notification:new.
       void refreshUnreadCount(api)
+      if (isAssignmentNews(type)) void useAssignmentStore.getState().check()
       const title = remoteMessage.notification?.title
       const body = remoteMessage.notification?.body
       if (!title && !body) return

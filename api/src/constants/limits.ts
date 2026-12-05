@@ -59,6 +59,8 @@ export const MANUAL_ASSIGN_REQUEST_TIMEOUT_SECONDS = 30
 // How long a force-assigned (no accept step) driver has to show GPS activity
 // before the ride auto-reverts to unassigned and flags the admin.
 export const FORCE_ASSIGN_GRACE_MINUTES = 4
+/** How long an assigned ride may go unanswered before ops are told (see assignment.service.ts). */
+export const ASSIGNMENT_UNSEEN_ALERT_MINUTES = 2
 
 export const GPS_FLUSH_INTERVAL_SECONDS = 30
 export const GPS_ACCURACY_THRESHOLD_METRES = 50

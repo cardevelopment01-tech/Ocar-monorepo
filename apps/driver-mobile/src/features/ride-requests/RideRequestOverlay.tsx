@@ -360,6 +360,7 @@ export function RideRequestOverlay() {
                   <ReadAlong active={reading === 'type'} tone="dark">
                     <View style={styles.chipRow}>
                       <GlassChip icon={isRental ? 'clock' : isReturn ? 'corner-up-left' : 'arrow-right'} label={typeLabel} />
+                      {pending.assignedByOps ? <GlassChip icon="user-check" label="Sent by Ocar" /> : null}
                       {stopCount > 0 ? <GlassChip label={stopCount === 1 ? '1 stop' : `${stopCount} stops`} /> : null}
                     </View>
                   </ReadAlong>

@@ -300,6 +300,13 @@ describe.skipIf(!url)('advance booking driver reservation on a real database', (
       expect(r).toEqual({ status: 'accepted', d: driverB.toString() })
       // the driver's open app is told (a push that opens the ride), the same way an admin force-assign does it
       expect(notify.notifyOwner).toHaveBeenCalledWith(expect.objectContaining({ ownerType: 'driver', ownerId: driverB, type: 'ride_force_assigned', rideId: id }))
+      // and it waits for the driver to say they saw it
+      const assignment = await import('@/modules/rides/assignment.service')
+      expect(await assignment.getAssignment(id, driverB)).toEqual({ assignedBy: 'reservation', acknowledged: false })
+      await expect(assignment.acknowledgeAssignment(driverA, id)).rejects.toMatchObject({ code: 'ASSIGNMENT_NOT_FOUND' })
+      await assignment.acknowledgeAssignment(driverB, id)
+      await assignment.acknowledgeAssignment(driverB, id)
+      expect(await assignment.getAssignment(id, driverB)).toEqual({ assignedBy: 'reservation', acknowledged: true })
       // the driver is now on this ride: a second booking handed to them in the same minute finds them busy and is released, never double-booked
       const second = await booking(10)
       await svc.reserveDriver(second, driverB, adminId, null, true)

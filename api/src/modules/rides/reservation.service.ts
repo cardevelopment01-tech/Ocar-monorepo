@@ -4,6 +4,7 @@ import { recordAuditLog } from '@/lib/audit-log'
 import { fmtClock, fmtPickup } from '@/lib/ist-format'
 import { advanceBookingEventsTotal } from '@/observability/metrics'
 import { notifyOwner, notifyAllAdmins, assignedRideChannel } from '@/modules/notifications/notifications.service'
+import { startAssignment } from './assignment.service'
 import * as repo from '@/modules/rides/rides.repository'
 import type { NotificationType } from '@/modules/notifications/notifications.registry'
 
@@ -409,6 +410,7 @@ export async function dispatchToReservedDriver(
     await createOffer({ rideId, driverId, sessionId: BigInt(s!.session_id!), expiresAt: new Date(Date.now() + 60_000), broadcastRound: 0 })
     await accept(driverId, rideId)
     count('reserved_dispatch_accepted')
+    await startAssignment(rideId, driverId, 'reservation')
     // The accept above tells the rider; the driver's open app learns of it the way it does for an admin force-assign: a push that opens the ride.
     await notifyOwner({
       ownerType: 'driver', ownerId: driverId, type: 'ride_force_assigned', title: 'Your booking is starting',

@@ -23,6 +23,8 @@ import { useWarmSpeech } from '@/features/ride-requests/useWarmSpeech'
 import { useFloatingIcon } from '@/features/floating-icon/useFloatingIcon'
 import { OverlayPermissionGuide } from '@/features/floating-icon/OverlayPermissionGuide'
 import { RideRequestOverlay } from '@/features/ride-requests/RideRequestOverlay'
+import { AssignedRideCard } from '@/features/assignment/AssignedRideCard'
+import { useAssignedRide } from '@/features/assignment/useAssignedRide'
 import { ConnectionBanner } from '@/features/connection/ConnectionBanner'
 import { useSessionSyncListener } from '@/features/go-online/useSessionSyncListener'
 import { useSessionResync } from '@/features/go-online/useSessionResync'
@@ -78,6 +80,7 @@ function RootLayout() {
 
   // Reports are keyed by role and id only (never phone or name), and follow login/logout.
   const accountId = useAuthStore((s) => s.driver?.id)
+  useAssignedRide(accountId)
   useEffect(() => {
     if (accountId) identifyUser('driver', accountId)
     else resetUser()
@@ -117,6 +120,7 @@ function RootLayout() {
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false, freezeOnBlur: true }} />
           <RideRequestOverlay />
+          <AssignedRideCard />
           <OverlayPermissionGuide />
           <ConnectionBanner />
           <UpdateGate app="driver" baseURL={API_URL} isBusy={updateBusy} logoSource={logoMarkImage} supportMailto="mailto:grievance@ocarindia.com?subject=Ocar%20driver%20support" />
